@@ -4,7 +4,8 @@
 // The scan field keeps focus; a scanner types the code and presses Enter.
 // Commands (CMD:...) and typed shorthands (x12, +5, -3, Enter, Esc, F8, F9)
 // drive everything, so no mouse is ever needed. Each scan is posted with its
-// own client id, so a retry after a network error can never apply twice.
+// own client id (kept across retries and resends), so a retry after a network
+// error can never apply twice.
 //
 // The page reads scans from its own field only. It does not use
 // useBarcodeWedge (the window-level listener other pages use), so a scan is
@@ -17,7 +18,8 @@ import axios from 'axios';
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Camera, History, Home, QrCode, Undo2, Volume2, VolumeX, CheckCircle2 } from '@lucide/vue';
-import { duplicateFilter, isCommand, newClientId, parseCommand, parseQuantity } from '@/lib/scanning/commands';
+import { duplicateFilter, isCommand, parseCommand, parseQuantity } from '@/lib/scanning/commands';
+import { createSender } from '@/lib/scanning/sender';
 import { setSoundEnabled, signal, soundEnabled } from '@/lib/scanning/feedback';
 
 const BarcodeScannerModal = defineAsyncComponent(() => import('@/Components/BarcodeScannerModal.vue'));
@@ -542,7 +544,6 @@ async function onProduct(found) {
 
 async function commit() {
     const payload = {
-        client_id: newClientId(),
         code: pending.product ? pending.serial?.serial_number || pending.batch?.batch_number || pending.variant?.sku || pending.product.sku : null,
         product_id: pending.product?.id ?? null,
         variant_id: pending.variant?.id ?? null,
@@ -555,8 +556,8 @@ async function commit() {
         reset: pending.reset,
     };
 
-    const data = await postWithRetry(session.value.urls.scans, payload);
-    if (data === null) return;
+    const url = session.value.urls.scans;
+    const data = await sender.send(JSON.stringify([url, payload]), (clientId) => axios.post(url, { ...payload, client_id: clientId }).then((r) => r.data));
 
     rescan.value = [];
     applyState(data);
@@ -568,24 +569,16 @@ async function commit() {
     resetPending(keep);
 }
 
-async function postWithRetry(url, payload) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-            const { data } = await axios.post(url, payload);
-            return data;
-        } catch (error) {
-            const response = error?.response;
-            if (response && response.status === 422 && response.data?.scan) {
-                return response.data;
-            }
-            if (response || attempt === 1) {
-                throw error;
-            }
-            // No response: the same client id makes the retry safe.
-        }
-    }
-    return null;
-}
+// One sender for the page: a pending scan keeps its client id across retries
+// and resends, and the session is refetched after a network failure.
+const sender = createSender({
+    refresh: async () => {
+        const show = session.value?.urls?.show;
+        if (!show) return;
+        const { data } = await axios.get(show);
+        applyState(data);
+    },
+});
 
 function announce(data) {
     const scan = data.scan;
@@ -639,8 +632,9 @@ async function undoLast() {
         return say('error', t('scanStation.station.nothingToUndo'));
     }
 
-    const data = await postWithRetry(target.undo_url, { client_id: newClientId() });
-    if (data === null) return;
+    const data = await sender.send(JSON.stringify([target.undo_url]), (clientId) =>
+        axios.post(target.undo_url, { client_id: clientId }).then((r) => r.data),
+    );
     applyState(data);
     announce(data);
 }
@@ -816,12 +810,15 @@ const tool = 'min-h-11';
                         <CheckCircle2 v-if="finished.summary.result === 'match'" :size="18" class="me-1 inline" aria-hidden="true" />
                         {{ finished.summary.result === 'match' ? t('scanStation.station.verifyMatch') : t('scanStation.station.verifyMismatch') }}
                     </p>
+                    <p v-if="finished.summary.reason" class="text-status-danger" data-testid="verify-reason">{{ finished.summary.reason }}</p>
+                    <p v-if="finished.summary.document_changed" class="text-status-danger" data-testid="verify-document-changed">{{ t('scanStation.station.documentChanged') }}</p>
                     <ul class="flex flex-col gap-1 text-text-primary">
                         <li v-for="row in finished.summary.short" :key="`s-${row.label}`">{{ t('scanStation.station.short') }}: {{ row.label }} ({{ row.scanned }} / {{ row.expected }})</li>
                         <li v-for="row in finished.summary.over" :key="`o-${row.label}`">{{ t('scanStation.station.over') }}: {{ row.label }} ({{ row.scanned }} / {{ row.expected }})</li>
                         <li v-for="row in finished.summary.extra" :key="`e-${row.label}`">{{ t('scanStation.station.extra') }}: {{ row.label }} ({{ row.scanned }})</li>
-                        <li v-for="unit in finished.summary.mismatched_units ?? []" :key="`m-${unit.type}-${unit.code}`" data-testid="mismatched-unit">
-                            {{ t('scanStation.station.notAllocated') }}: {{ unit.code }} <span v-if="unit.label" class="text-text-tertiary">({{ unit.label }})</span>
+                        <li v-for="(unit, index) in finished.summary.mismatched_units ?? []" :key="`m-${unit.kind ?? ''}-${unit.type}-${unit.code}-${index}`" data-testid="mismatched-unit">
+                            <template v-if="unit.kind === 'surplus'">{{ t('scanStation.station.batchSurplus', { scanned: unit.scanned, recorded: unit.recorded }) }}</template>
+                            <template v-else>{{ t('scanStation.station.notAllocated') }}</template>: {{ unit.code }} <span v-if="unit.label" class="text-text-tertiary">({{ unit.label }})</span>
                         </li>
                     </ul>
                 </template>
