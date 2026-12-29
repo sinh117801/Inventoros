@@ -6,7 +6,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Domains\Organizations\Enums\Permission;
 use App\Domains\Organizations\Enums\SecurityEvent;
+use App\Domains\Organizations\Models\PersonalAccessToken;
 use App\Domains\Organizations\Models\User;
+use App\Domains\Organizations\Services\AccountLoginLimiter;
 use App\Domains\Organizations\Services\ActiveOrganization;
 use App\Domains\Organizations\Services\OrganizationMembershipService;
 use App\Domains\Organizations\Services\SecurityEventLogger;
@@ -15,6 +17,7 @@ use App\Http\Controllers\Auth\TwoFactorController;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\CheckApiPermission;
 use Illuminate\Auth\Events\Failed;
+use Illuminate\Auth\Events\Lockout;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
@@ -34,8 +37,8 @@ class AuthController extends Controller
      *
      * @unauthenticated
      *
-     * @param Request $request The incoming HTTP request containing credentials
-     * @return JsonResponse
+     * @param  Request  $request  The incoming HTTP request containing credentials
+     *
      * @throws ValidationException
      */
     public function login(Request $request): JsonResponse
@@ -51,6 +54,22 @@ class AuthController extends Controller
             'organization_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
+        // Besides the per-address route limit, wrong passwords are limited per
+        // account (shared with the web sign-in), whatever the client address.
+        $account = app(AccountLoginLimiter::class);
+        $email = (string) $request->input('email');
+
+        if ($account->tooManyFailures($email)) {
+            event(new Lockout($request));
+            $seconds = $account->secondsUntilAvailable($email);
+
+            throw new ThrottleRequestsException(
+                AccountLoginLimiter::lockoutMessage($seconds),
+                null,
+                ['Retry-After' => $seconds],
+            );
+        }
+
         $user = User::where('email', $request->email)->first();
 
         // An unknown email still costs one password hash, the same work as
@@ -60,15 +79,18 @@ class AuthController extends Controller
             Hash::make((string) $request->password);
         }
 
-        if (!$user || !Hash::check($request->password, $user->password)) {
+        if (! $user || ! Hash::check($request->password, $user->password)) {
             // Same event the web guard fires, so API sign-in failures reach the
             // security log and failed-login alerts. Only the email is passed.
             event(new Failed('sanctum', $user, ['email' => (string) $request->email]));
+            $account->recordFailure($email);
 
             throw ValidationException::withMessages([
                 'email' => ['The provided credentials are incorrect.'],
             ]);
         }
+
+        $account->clear($email);
 
         if ($user->two_factor_enabled) {
             $this->verifyTwoFactor($request, $user);
@@ -93,8 +115,9 @@ class AuthController extends Controller
 
         event(new Login('sanctum', $user, false));
 
+        // A sign-in token expires; sign in again for a new one.
         $deviceName = $request->device_name ?? 'api-token';
-        $token = $user->createToken($deviceName);
+        $token = $user->createToken($deviceName, ['*'], now()->addDays(max(1, (int) config('auth.api_login_token_days', 30))));
 
         return response()->json([
             'message' => 'Login successful',
@@ -107,6 +130,7 @@ class AuthController extends Controller
             ],
             'token' => $token->plainTextToken,
             'token_type' => 'Bearer',
+            'expires_at' => $token->accessToken->expires_at?->toIso8601String(),
         ]);
     }
 
@@ -155,7 +179,7 @@ class AuthController extends Controller
                 $matched = true;
             });
 
-            if (!$matched) {
+            if (! $matched) {
                 app(SecurityEventLogger::class)->record(SecurityEvent::TWO_FACTOR_FAILED, $user, $user, ['method' => 'recovery_code', 'guard' => 'sanctum']);
                 $verifier->recordFailure($user);
 
@@ -178,7 +202,7 @@ class AuthController extends Controller
         }
 
         $code = $request->input('code');
-        if (!$code) {
+        if (! $code) {
             throw ValidationException::withMessages([
                 'code' => ['Two-factor authentication code is required.'],
             ]);
@@ -208,8 +232,7 @@ class AuthController extends Controller
     /**
      * Handle API logout request.
      *
-     * @param Request $request The incoming HTTP request
-     * @return JsonResponse
+     * @param  Request  $request  The incoming HTTP request
      */
     public function logout(Request $request): JsonResponse
     {
@@ -224,8 +247,7 @@ class AuthController extends Controller
     /**
      * Get the authenticated user.
      *
-     * @param Request $request The incoming HTTP request
-     * @return JsonResponse
+     * @param  Request  $request  The incoming HTTP request
      */
     public function user(Request $request): JsonResponse
     {
@@ -253,8 +275,7 @@ class AuthController extends Controller
     /**
      * Create a new API token.
      *
-     * @param Request $request The incoming HTTP request containing token name and abilities
-     * @return JsonResponse
+     * @param  Request  $request  The incoming HTTP request containing token name and abilities
      */
     public function createToken(Request $request): JsonResponse
     {
@@ -271,6 +292,7 @@ class AuthController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'abilities' => ['nullable', 'array'],
             'abilities.*' => ['string', Rule::in($allowedAbilities)],
+            'expires_in_days' => ['nullable', 'integer', Rule::in(PersonalAccessToken::EXPIRY_DAYS)],
         ]);
 
         // A minted token is never broader than the token minting it, nor than
@@ -317,29 +339,53 @@ class AuthController extends Controller
             ]);
         }
 
-        $token = $user->createToken($request->name, $abilities);
+        $token = $user->createToken($request->name, $abilities, $this->mintedTokenExpiry($request));
 
         return response()->json([
             'message' => 'Token created successfully',
             'token' => $token->plainTextToken,
             'name' => $request->name,
             'abilities' => $abilities,
+            'expires_at' => $token->accessToken->expires_at?->toIso8601String(),
         ], 201);
+    }
+
+    /**
+     * When a token minted through the API expires: after the days asked for
+     * (default 90), but never later than the token minting it, so a leaked
+     * token cannot be traded for one that outlives it.
+     */
+    private function mintedTokenExpiry(Request $request): \DateTimeInterface
+    {
+        // Missing, null and "" all mean the default; validation already
+        // refused anything outside the allowlist.
+        $days = $request->filled('expires_in_days')
+            ? (int) $request->input('expires_in_days')
+            : PersonalAccessToken::DEFAULT_MINTED_EXPIRY_DAYS;
+        $expiresAt = now()->addDays($days);
+
+        $caller = $request->user()->currentAccessToken();
+        $callerExpiry = $caller instanceof PersonalAccessToken ? $caller->expires_at : null;
+
+        if ($callerExpiry instanceof \DateTimeInterface && $callerExpiry < $expiresAt) {
+            return $callerExpiry;
+        }
+
+        return $expiresAt;
     }
 
     /**
      * Revoke a specific token.
      *
-     * @param Request $request The incoming HTTP request
-     * @param int $tokenId The ID of the token to revoke
-     * @return JsonResponse
+     * @param  Request  $request  The incoming HTTP request
+     * @param  int  $tokenId  The ID of the token to revoke
      */
     public function revokeToken(Request $request, int $tokenId): JsonResponse
     {
         // Only tokens of the organization this token works in.
         $token = $request->user()->organizationTokens()->find($tokenId);
 
-        if (!$token) {
+        if (! $token) {
             return response()->json([
                 'message' => 'Token not found',
                 'error' => 'not_found',

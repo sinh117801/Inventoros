@@ -217,6 +217,8 @@ INVENTOROS_ALLOW_PLUGIN_UPLOADS=true
 
 When the flag is unset or `false`, `POST /admin/plugins/upload` returns an error without writing anything. The admin UI displays the disabled state.
 
+Uploading, installing or updating from the marketplace, and activating a plugin, need an administrator of the plugin administrator organization as well as the `manage_plugins` permission. Delegating `manage_plugins` through a custom role lets a non-administrator deactivate and delete plugins, but never add or run plugin code.
+
 When you enable the flag, you accept the residual risk: secure your admin accounts (strong passwords, 2FA, IP allowlist if practical), audit `manage_plugins` permission grants, and consider whether you really need the upload UI versus simply placing trusted plugins into `/plugins/` via deploy automation.
 
 The upload path itself validates ZIP archives against:
@@ -239,6 +241,8 @@ INVENTOROS_PLUGIN_PUBLIC_KEY=<base64 Ed25519 public key>
 ```
 
 This is **off by default** (requiring signatures unconditionally would block local plugin development). When on, it **fails closed**: an upload with a missing/invalid signature — or a missing public key — is rejected before extraction.
+
+The signature covers only the ZIP's bytes, not the plugin's name or version, so every build your key ever signed stays valid. To stop an older, signed build from being installed again after the current one is deleted, Inventoros records, from 3.1.5 on, the highest version of each plugin it installs, updates from the marketplace or deletes (deleting the plugin keeps the record), and while signatures are required it refuses an upload whose `plugin.json` version is older than that, or that declares no version once one is recorded. Plugins deleted before 3.1.5 have no record, and a plugin already installed at the upgrade gets one when it is next updated or deleted. To roll a plugin back on purpose, set `INVENTOROS_PLUGIN_ALLOW_DOWNGRADE=true` for the upload and turn it off again afterwards. If the configuration is cached (`php artisan config:cache`, as in the production setup), run `php artisan config:cache` again, or restart the Docker container, after each change; otherwise the running app keeps the old value. A `plugin.json` that names a different slug than the archive's folder is refused.
 
 **Use a dedicated plugin signing key, never the release (update) key.** Uploaded plugins and core updates use the same signature format: a detached Ed25519 signature over the raw ZIP bytes, checked by `App\Support\ReleaseSignatureVerifier`. Nothing in the signature says which kind of archive it is. The only thing that keeps the two apart is the key each check trusts:
 

@@ -12,6 +12,8 @@ import TaxInput from '@/Components/TaxInput.vue';
 import CustomerPicker from '@/Components/CustomerPicker.vue';
 import ProductPicker from '@/Components/ui/ProductPicker.vue';
 import DiscountInput from '@/Components/DiscountInput.vue';
+import OrderFulfillmentPlanner from '@/Components/OrderFulfillmentPlanner.vue';
+import { usePermissions } from '@/composables/usePermissions';
 import { useOrderTotals, lineNetCents } from '@/composables/useOrderTotals';
 import { formatTaxRate } from '@/lib/lineTax';
 import { Head, Link, useForm } from '@inertiajs/vue3';
@@ -26,18 +28,25 @@ import { ArrowLeft, Plus, Trash2, PackageOpen, ScanLine } from '@lucide/vue';
 const BarcodeScannerModal = defineAsyncComponent(() => import('@/Components/BarcodeScannerModal.vue'));
 
 const { t } = useI18n();
+const { hasAllPermissions } = usePermissions();
+// Comparing warehouses shows stock across them, so it needs both.
+const canPlan = computed(() => hasAllPermissions(['create_orders', 'view_products']));
 
 const props = defineProps({
     // The organization requires order approval: a new order waits for it
     // and cannot start out shipped or delivered.
     ordersNeedApproval: { type: Boolean, default: false },
     products: Array,
+    // The warehouses this user can fill orders from, and the one to start on.
+    warehouses: { type: Array, default: () => [] },
+    defaultWarehouseId: { type: Number, default: null },
     // The organization's currency, and the currencies an order can be in.
     defaultCurrency: { type: String, default: 'USD' },
     currencies: { type: Array, default: () => [] },
 });
 
 const form = useForm({
+    warehouse_id: props.defaultWarehouseId ?? '',
     customer_id: null,
     customer_name: '',
     customer_email: '',
@@ -60,6 +69,7 @@ const errorTargets = computed(() => ({
     order_date: 'order_date',
     currency: 'currency',
     status: 'status',
+    warehouse_id: 'order_warehouse',
     notes: 'notes',
     shipping: 'shipping',
     tax: 'tax',
@@ -494,6 +504,13 @@ const fieldError = 'mt-1 text-xs text-status-danger';
                                 <p v-if="ordersNeedApproval" class="mt-1 text-xs text-text-tertiary">{{ t('orders.approval.statusBlocked') }}</p>
                                 <p v-if="form.errors.status" :class="fieldError" :id="errorId('status')">{{ form.errors.status }}</p>
                             </div>
+                            <div v-if="warehouses.length">
+                                <label for="order_warehouse" :class="fieldLabel">{{ t('locations.warehouse') }}</label>
+                                <select id="order_warehouse" v-model="form.warehouse_id" :class="fieldInput" v-bind="fieldErrorAttrs('warehouse_id')">
+                                    <option v-for="warehouse in warehouses" :key="warehouse.id" :value="warehouse.id">{{ warehouse.name }}</option>
+                                </select>
+                                <p v-if="form.errors.warehouse_id" :class="fieldError" :id="errorId('warehouse_id')">{{ form.errors.warehouse_id }}</p>
+                            </div>
                             <div>
                                 <label for="notes" :class="fieldLabel">{{ t('common.notes') }}</label>
                                 <textarea id="notes" v-model="form.notes" rows="3" :class="fieldArea" :placeholder="t('orders.create.notesPlaceholder')" v-bind="fieldErrorAttrs('notes')"></textarea>
@@ -501,6 +518,8 @@ const fieldError = 'mt-1 text-xs text-status-danger';
                             </div>
                         </div>
                     </Card>
+
+                    <OrderFulfillmentPlanner v-if="canPlan && warehouses.length && form.items.length" v-model="form.warehouse_id" :items="form.items" />
 
                     <Card :padded="false">
                         <div class="px-5 pt-5"><h3 class="text-sm font-semibold text-text-primary">{{ t('orders.create.orderSummary') }}</h3></div>

@@ -5,23 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Print Barcodes ({{ count($barcodes) }} items)</title>
     <style>
-        @media print {
-            @page {
-                size: letter;
-                margin: 0.5in;
-            }
-            body {
-                margin: 0;
-                padding: 0;
-            }
-            .no-print {
-                display: none !important;
-            }
-            .barcode-grid {
-                padding: 0;
-            }
-        }
-
         * {
             box-sizing: border-box;
         }
@@ -101,7 +84,7 @@
             height: 1in;
             background: white;
             border: 1px solid #ccc;
-            padding: 0.1in;
+            padding: 0.06in 0.1in;
             text-align: center;
             display: flex;
             flex-direction: column;
@@ -122,16 +105,26 @@
         .product-sku {
             font-size: 7pt;
             color: #666;
-            margin-bottom: 4px;
+            margin-bottom: 1px;
+        }
+
+        /* The text keeps its height; the bars take what is left of the 1in. */
+        .product-name, .product-sku, .barcode-number, .barcode-type, .fallback-note {
+            flex-shrink: 0;
         }
 
         .barcode-container {
-            margin: 2px 0;
+            flex: 1 1 0;
+            min-height: 0;
+            width: 100%;
+            margin: 1px 0;
+            display: flex;
+            justify-content: center;
         }
 
         .barcode-container svg {
             max-width: 100%;
-            height: auto;
+            height: 100%;
         }
 
         .barcode-number {
@@ -180,6 +173,24 @@
             text-align: center;
             padding: 40px;
             color: #666;
+        }
+
+        /* Last, so these win over the screen rules above. */
+        @media print {
+            @page {
+                size: letter;
+                margin: 0.5in;
+            }
+            body {
+                margin: 0;
+                padding: 0;
+            }
+            .no-print {
+                display: none !important;
+            }
+            .barcode-grid {
+                padding: 0;
+            }
         }
     </style>
 </head>

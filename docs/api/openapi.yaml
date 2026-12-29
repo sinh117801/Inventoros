@@ -108,7 +108,8 @@ paths:
       security: []
       description: |
         Validate credentials and return a Sanctum personal access token.
-        Rate-limited to 5 requests/minute per IP.
+        Rate-limited to 5 requests/minute per IP. The token expires after
+        30 days (`API_LOGIN_TOKEN_DAYS`); sign in again for a new one.
       requestBody:
         required: true
         content:
@@ -139,6 +140,7 @@ paths:
                       organization_id: { type: integer, nullable: true }
                   token: { type: string, description: "Plain-text Sanctum token. Store this; it cannot be retrieved later." }
                   token_type: { type: string, example: Bearer }
+                  expires_at: { type: string, format: date-time, description: "When the token stops working." }
         '422': { $ref: '#/components/responses/ValidationError' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -199,6 +201,11 @@ paths:
                   type: array
                   description: "Optional list of token ability strings. Must be within what the calling token and the user's permissions allow; `*` only for an admin calling with an unrestricted token. Defaults to everything the caller may grant (['*'] for an unrestricted admin, otherwise an explicit list)."
                   items: { type: string }
+                expires_in_days:
+                  type: integer
+                  enum: [30, 90, 365]
+                  default: 90
+                  description: "Days until the new token expires. It never outlives the calling token: if that expires sooner, the new token expires at the same moment."
       responses:
         '201':
           description: Token created
@@ -213,6 +220,7 @@ paths:
                   abilities:
                     type: array
                     items: { type: string }
+                  expires_at: { type: string, format: date-time, description: "When the token stops working." }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '422': { $ref: '#/components/responses/ValidationError' }
 
@@ -800,6 +808,58 @@ paths:
         '200': { description: Deleted }
         '422': { description: Cannot delete (default or has products) }
 
+  /orders/fulfillment-plan:
+    post:
+      tags: [Orders]
+      summary: Compare accessible warehouses for an order before it is created
+      description: Read-only. Requires both create_orders and view_products. Returns up to ten active warehouses the caller can access, ranked by how much of the order each can fill. Kit lines are planned through their components. Incoming stock is not counted as available, and nothing is reserved.
+      operationId: planOrderFulfillment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [product_id, quantity]
+                    properties:
+                      product_id: {type: integer, minimum: 1}
+                      product_variant_id: {type: integer, nullable: true, minimum: 1}
+                      quantity: {type: integer, minimum: 1, maximum: 2147483647}
+      responses:
+        '200':
+          description: Ranked warehouse candidates with line availability, shortages, incoming stock and suggested bin transfers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  as_of: {type: string, format: date-time}
+                  recommended_warehouse_id: {type: integer, nullable: true}
+                  total_candidates: {type: integer}
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        warehouse_id: {type: integer}
+                        warehouse_name: {type: string}
+                        priority: {type: integer}
+                        can_fulfill: {type: boolean}
+                        missing_units: {type: integer}
+                        uncovered_units: {type: integer}
+                        lines: {type: array, items: {type: object}}
+                        transfers: {type: array, items: {type: object}}
+        '403': {description: Permission denied}
+        '422': {description: 'Invalid or foreign product or variant, or a kit that cannot be sold'}
+
   /orders:
     get:
       tags: [Orders]
@@ -1116,6 +1176,7 @@ paths:
     get:
       tags: [Approvals]
       summary: List the requests waiting for the current user's decision
+      description: "Each item has `complete_on_approval`, true for a scan station move that approving also completes, and `transfer_status`, the transfer's own status (`pending`, `prepared`, `in_transit`, `completed` or `cancelled`; null for other types). `GET /approvals/mine` items carry it too."
       responses: { '200': { description: Pending approval requests } }
 
   /approvals/mine:
@@ -1131,7 +1192,7 @@ paths:
     post:
       tags: [Approvals]
       summary: Approve a pending request
-      description: "Requires the approve permission for the type: `approve_purchase_orders`, `approve_stock_adjustments` or `approve_stock_transfers`. You cannot approve your own request."
+      description: "Requires the approve permission for the type: `approve_purchase_orders`, `approve_stock_adjustments` or `approve_stock_transfers`. You cannot approve your own request. Approving a stock transfer held at the scan station (`complete_on_approval: true` on the approval item) also completes the transfer, as the approver, which needs access to the source warehouse but not `transfer_stock`. If it cannot be completed (no access to the source warehouse, or the source bin no longer holds the stock), nothing is approved and the transfer keeps waiting."
       requestBody:
         content:
           application/json:
@@ -1140,10 +1201,10 @@ paths:
               properties:
                 notes: { type: string }
       responses:
-        '200': { description: Approved }
+        '200': { description: "Approved. `data` is the approval item, with `complete_on_approval` and, for a stock transfer, `transfer_status` (`completed` when approving it also booked it). `message` is `Request approved and completed` for such a move, otherwise `Request approved`." }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '422': { description: "Not pending" }
+        '422': { description: "`invalid_state`: not pending, or a scan station transfer that could not be completed (the message says why)" }
 
   /approvals/{type}/{id}/reject:
     parameters:
@@ -1368,7 +1429,7 @@ paths:
     post:
       tags: [Orders]
       summary: Email the order's invoice PDF to the customer
-      description: "Requires `edit_orders`. Assigns the invoice number on first use. Can be re-sent."
+      description: "Requires `edit_orders`. Assigns the invoice number on first use. Can be re-sent. The attached PDF never shows payment references; it lists payments, amount paid and balance due only when the user and token hold `view_payments`."
       requestBody:
         content:
           application/json:
@@ -2597,6 +2658,7 @@ components:
         is_active: { type: boolean }
         has_variants: { type: boolean }
         tracking_type: { type: string, enum: [none, batch, serial] }
+        verify_serial_scan: { type: string, enum: [required, optional], nullable: true, description: "For a serial-tracked product: whether Verify at the scan station asks for the serial (required, also when null) or also accepts the plain barcode (optional)." }
         metadata: { type: object, additionalProperties: true, nullable: true }
         is_low_stock: { type: boolean }
         is_out_of_stock: { type: boolean }
@@ -2628,6 +2690,7 @@ components:
         location_id: { type: integer }
         is_active: { type: boolean }
         tracking_type: { type: string, enum: [none, batch, serial] }
+        verify_serial_scan: { type: string, enum: [required, optional], nullable: true, description: "For a serial-tracked product: whether Verify at the scan station asks for the serial (required, also when null) or also accepts the plain barcode (optional)." }
         metadata: { type: object, additionalProperties: true }
 
     ProductOption:

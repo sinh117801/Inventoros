@@ -42,6 +42,8 @@ Your organization's provider sends its notifications and documents (alerts, orde
 
 Emailing purchase orders and invoices is rate limited per user and per organization; see `document_emails` in `config/limits.php`.
 
+An emailed invoice is the customer's copy, the same as the customer portal PDF: it never shows payment references. It lists payments, amount paid and balance due only when the person sending it holds `view_payments` (and, over the API, the token allows it).
+
 ### Provider Options
 
 #### SMTP
@@ -53,7 +55,10 @@ Use any SMTP server (Gmail, Outlook, your own mail server, etc.).
 - **Port**: SMTP port (typically 587 for TLS, 465 for SSL)
 - **Username**: Your email account username
 - **Password**: Your email account password
-- **Encryption**: `TLS` or `SSL`
+- **Encryption**: `TLS`, `SSL` or `None`
+  - `TLS` (usually port 587) upgrades the connection with STARTTLS and is required: if the server does not offer STARTTLS, the message is not sent, so the password never goes over a plain-text connection. If a relay that worked before 3.1.5 now fails with "TLS required", it has no TLS; choose `None` only for such a relay on a network you trust.
+  - `SSL` (port 465) uses TLS from the start.
+  - `None` does not require encryption; STARTTLS is still used when the server offers it.
 - **From Address**: Email address that emails will be sent from
 - **From Name**: Display name for the sender
 
@@ -69,6 +74,8 @@ From Name: Inventoros Notifications
 ```
 
 **Important for Gmail users:** You must use an [App Password](https://support.google.com/accounts/answer/185833) instead of your regular password.
+
+**SMTP hosts on multi-organization installs:** organizations other than the administrator organization can only use a host whose addresses are all public, unless the operator lists it in `mail.organization_smtp_allowed_hosts`. The host name is looked up once per message and the connection goes to the address that was checked; the TLS certificate is still checked against the host name. The administrator organization, and hosts the operator allows, connect by name as before.
 
 #### PHP Mail
 
@@ -113,6 +120,8 @@ Another popular commercial email service.
 2. Verify your sender identity
 3. Create an API key with "Mail Send" permissions
 4. Enter the details in Inventoros
+
+Mail goes through SendGrid's SMTP relay on port 587 and requires TLS, so the API key is never sent over a plain-text connection.
 
 ## User Preferences
 

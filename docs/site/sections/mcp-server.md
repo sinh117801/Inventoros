@@ -43,7 +43,7 @@ curl -X POST "${APP_URL}/api/v1/login" \
   -d '{"email":"you@example.com","password":"...","device_name":"MCP client"}'
 ```
 
-If the account has two-factor authentication on, also send `code` (or a `recovery_code`). Copy the `token` value from the response.
+If the account has two-factor authentication on, also send `code` (or a `recovery_code`). Copy the `token` value from the response. A token from login expires after 30 days; a token created in Settings > API tokens can last longer or never expire.
 
 ### Claude Code
 
@@ -103,7 +103,7 @@ Add an entry to `~/.cursor/mcp.json` (or the workspace-level `.cursor/mcp.json`)
 
 ### Tool catalog
 
-34 tools across 8 surfaces. Tools marked destructive mutate state and should be confirmed before invocation.
+35 tools across 8 surfaces. Tools marked destructive mutate state and should be confirmed before invocation.
 
 Identity:
 
@@ -130,6 +130,7 @@ Sales:
 - `list_orders` (`view_orders`). Paginated orders with status, source, warehouse, and date filters.
 - `get_order` (`view_orders`). Single order with line items.
 - `create_order` (`create_orders`). Create an order; decrements stock; fails if any line is short. Accepts optional line and order discounts (applied before tax), and per-line `tax_rate` (the server computes the line tax) or `tax` amounts. Destructive.
+- `plan_order_fulfillment` (`create_orders` and `view_products`). Compare the warehouses you can access for an order before creating it, with shortages, incoming transfers and suggested bin transfers. Kit lines are planned through their components. Reserves and changes nothing.
 - `email_order_invoice` (`edit_orders`). Email the order's invoice PDF to the customer, with optional CC and message. `to` and CC must be addresses on file for the order's customer or users of the organization; pass a customer contact as `to` to reach someone else at the customer, and use the web UI for anyone else. Destructive.
 - `record_payment` (`record_payments`). Record a payment against an order. Partial payments are fine; a payment above the balance due needs `allow_overpayment`; cancelled orders are refused. Destructive.
 - `list_shipments` (`view_shipments`). Paginated shipments with carrier, tracking and status; filter by order or status.
@@ -148,8 +149,8 @@ Purchasing:
 
 Approvals:
 
-- `list_pending_approvals` (no single permission; returns only the purchase orders, stock adjustment requests, stock transfers and sales orders the caller may decide), oldest first, at most 100. Each item carries the `type` and `id` to pass to `decide_approval`.
-- `decide_approval` (`approve_purchase_orders`, `approve_stock_adjustments`, `approve_stock_transfers` or `approve_orders`, by `type`). Approve or reject a pending request; rejecting needs notes. Destructive.
+- `list_pending_approvals` (no single permission; returns only the purchase orders, stock adjustment requests, stock transfers and sales orders the caller may decide), oldest first, at most 100. Each item carries the `type` and `id` to pass to `decide_approval`, and for a stock transfer `complete_on_approval` and `transfer_status`.
+- `decide_approval` (`approve_purchase_orders`, `approve_stock_adjustments`, `approve_stock_transfers` or `approve_orders`, by `type`). Approve or reject a pending request; rejecting needs notes. Approving a scan station move (`complete_on_approval: true`) also completes its transfer, as the caller, and the answer says so ("Request approved and completed: transfer ST-… is booked and its stock has moved.", with `transfer_status: completed`); when it cannot be completed (no access to the source warehouse, or the source bin no longer holds the stock) the tool returns an error with the reason and nothing is approved. Destructive.
 
 Manufacturing:
 
@@ -161,7 +162,7 @@ Manufacturing:
 Catalog (write):
 
 - `create_product` (`create_products`). Create a product. Destructive.
-- `update_product` (`edit_products`). Change an existing product's fields: prices, tax rate, names, reorder levels, barcode, category, location, active flag, backorder and release date. Only the fields passed change, so it suits bulk price updates one product per call. Stock is not editable here (use `adjust_stock`), and variants, options, images and supplier links stay in the web UI and REST API. Destructive.
+- `update_product` (`edit_products`). Change an existing product's fields: prices, tax rate, names, reorder levels, barcode, category, location, active flag, backorder, release date and serial scan at Verify (`verify_serial_scan`). Only the fields passed change, so it suits bulk price updates one product per call. Stock is not editable here (use `adjust_stock`), and variants, options, images and supplier links stay in the web UI and REST API. Destructive.
 
 ## Resources and prompts
 

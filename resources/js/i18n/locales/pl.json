@@ -685,6 +685,10 @@
       "leaveEmptyToDisable": "Pozostaw puste, aby wyłączyć",
       "inventoryTracking": "Śledzenie zapasów",
       "inventoryTrackingHint": "Wybierz sposób śledzenia poszczególnych sztuk tego produktu.",
+      "verifySerialScan": "Skan numeru seryjnego przy weryfikacji",
+      "verifySerialScanRequired": "Wymagany (domyślnie)",
+      "verifySerialScanOptional": "Opcjonalny",
+      "verifySerialScanHint": "Wymagany: weryfikacja na stanowisku skanowania prosi o numer seryjny każdej sztuki. Opcjonalny: akceptowany jest też kod kreskowy produktu.",
       "createCategoryFailed": "Nie udało się utworzyć kategorii. Spróbuj ponownie.",
       "createLocationFailed": "Nie udało się utworzyć lokalizacji. Spróbuj ponownie."
     },
@@ -849,6 +853,19 @@
     "index": {
       "description": "Zamówienia klientów ze wszystkich kanałów."
     }
+  },
+  "orderPlanning": {
+    "title": "Plan realizacji",
+    "hint": "Porównuje magazyny, do których masz dostęp. To tylko migawka: nie rezerwuje zapasów, a zapasy mogą się zmienić przed zapisaniem zamówienia.",
+    "check": "Porównaj magazyny",
+    "failed": "Nie udało się wczytać planu. Spróbuj ponownie.",
+    "empty": "Brak dostępnych aktywnych magazynów.",
+    "ready": "Wszystkie pozycje dostępne",
+    "shortfall": "Brakuje {count} sztuki | Brakuje {count} sztuk",
+    "use": "Użyj magazynu",
+    "line": "Dostępne {available} z {requested}; w drodze {incoming}",
+    "transfer": "Przenieś {count} × {sku} z {warehouse}",
+    "inKit": "(w zestawie {kits})"
   },
   "purchaseOrders": {
     "title": "Zamówienia zakupu",
@@ -1659,6 +1676,7 @@
     "getStarted": "Zacznij od przesłania pierwszej wtyczki powyżej.",
     "uploadsDisabled": "Przesyłanie plików ZIP jest wyłączone w tej instancji. Podpisane wtyczki można nadal instalować z marketplace.",
     "browseMarketplace": "Przeglądaj marketplace",
+    "adminRequired": "Przesyłanie, instalowanie, aktualizowanie i aktywowanie wtyczek wymaga administratora. Możesz dezaktywować i usuwać wtyczki.",
     "managedElsewhere": "Wtyczki są wspólne dla wszystkich organizacji w tej instalacji, więc tylko organizacja administrująca wtyczkami może je instalować, aktualizować lub usuwać.",
     "tabs": {
       "installed": "Zainstalowane",
@@ -1772,6 +1790,7 @@
       "passwordHint": "Pozostaw puste, aby zachować aktualne hasło",
       "secretSaved": "Zapisano. Pozostaw puste, aby zachować.",
       "encryption": "Szyfrowanie",
+      "encryptionHint": "TLS wymaga, aby serwer oferował STARTTLS; wybierz „Brak” tylko dla przekaźnika bez TLS w zaufanej sieci.",
       "tls": "TLS",
       "ssl": "SSL",
       "none": "Brak",
@@ -1957,7 +1976,7 @@
         "fullName": "Imię i nazwisko",
         "emailAddress": "Adres e-mail",
         "password": "Hasło",
-        "minChars": "Minimum 8 znaków",
+        "minChars": "Minimum 12 znaków",
         "confirmPassword": "Potwierdź hasło",
         "baseRole": "Rola podstawowa",
         "member": "Członek",
@@ -2126,7 +2145,31 @@
         "invitation_sent": "Wysłano zaproszenie do organizacji",
         "invitation_accepted": "Przyjęto zaproszenie do organizacji",
         "invitation_revoked": "Cofnięto zaproszenie do organizacji",
-        "user_roles_synced": "Zmieniono role niestandardowe użytkownika"
+        "user_roles_synced": "Zmieniono role niestandardowe użytkownika",
+        "warehouse_access_policy_changed": "Zmieniono zasady dostępu do magazynów",
+        "plugin_uploaded": "Przesłano wtyczkę",
+        "plugin_installed": "Zainstalowano wtyczkę",
+        "plugin_updated": "Zaktualizowano wtyczkę",
+        "plugin_activated": "Aktywowano wtyczkę",
+        "plugin_deactivated": "Dezaktywowano wtyczkę",
+        "plugin_deleted": "Usunięto wtyczkę",
+        "auth_password_check_failed": "Błędne hasło przy potwierdzaniu tożsamości",
+        "user_password_changed": "Zmieniono hasło",
+        "user_email_changed": "Zmieniono adres e-mail do logowania",
+        "update_started": "Rozpoczęto aktualizację",
+        "update_finished": "Zakończono aktualizację",
+        "update_failed": "Aktualizacja nie powiodła się",
+        "backup_created": "Utworzono kopię zapasową",
+        "backup_restored": "Przywrócono kopię zapasową",
+        "backup_restore_failed": "Przywracanie kopii zapasowej nie powiodło się",
+        "backup_deleted": "Usunięto kopię zapasową",
+        "webhook_created": "Utworzono webhook",
+        "webhook_updated": "Zmieniono webhook",
+        "webhook_deleted": "Usunięto webhook",
+        "settings_shipping_changed": "Zmieniono ustawienia wysyłki",
+        "settings_exchange_rates_changed": "Zmieniono ustawienia kursów walut",
+        "serial_unreadable": "Zweryfikowano bez numeru seryjnego (nieczytelny)",
+        "serial_unreadable_undone": "Cofnięto weryfikację bez numeru seryjnego"
       },
       "subjects": {
         "Customer": "Klient",
@@ -2147,7 +2190,12 @@
         "User": "Użytkownik",
         "Warehouse": "Magazyn",
         "OrganizationInvitation": "Zaproszenie do organizacji",
-        "Organization": "Organizacja"
+        "Plugin": "Wtyczka",
+        "Webhook": "Webhook",
+        "ShippingSetting": "Ustawienia wysyłki",
+        "ExchangeRateSetting": "Ustawienia kursów walut",
+        "Organization": "Organizacja",
+        "ScanSession": "Sesja skanowania"
       },
       "title": "Dziennik aktywności",
       "searchPlaceholder": "Szukaj w opisach aktywności...",
@@ -2446,7 +2494,7 @@
         },
         "manage_plugins": {
           "label": "Zarządzanie wtyczkami",
-          "description": "Może instalować, aktywować i usuwać wtyczki"
+          "description": "Może dezaktywować i usuwać wtyczki. Instalowanie, aktualizowanie, przesyłanie lub aktywowanie kodu wtyczek wymaga też administratora"
         },
         "view_stock_audits": {
           "label": "Przeglądanie inwentaryzacji",
@@ -2467,6 +2515,10 @@
         "approve_stock_transfers": {
           "label": "Zatwierdzanie przesunięć magazynowych",
           "description": "Może zatwierdzać lub odrzucać przesunięcia magazynowe wymagające zatwierdzenia przed wysyłką"
+        },
+        "verify_without_serial": {
+          "label": "Weryfikacja bez numeru seryjnego",
+          "description": "Może zweryfikować na stanowisku skanowania sztukę towaru śledzonego po numerze seryjnym, gdy jej numeru seryjnego nie da się odczytać"
         },
         "view_warehouses": {
           "label": "Przeglądanie magazynów",
@@ -2785,7 +2837,7 @@
       "fullName": "Imię i nazwisko",
       "email": "Adres e-mail",
       "password": "Hasło",
-      "passwordHint": "Minimum 8 znaków",
+      "passwordHint": "Minimum 12 znaków",
       "confirmPassword": "Potwierdź hasło",
       "confirmPasswordHint": "Potwierdź swoje hasło",
       "accessNote": "To konto administratora będzie miało pełny dostęp do instalacji Inventoros.",
@@ -2892,6 +2944,7 @@
       "inputLabel": "Wprowadź kod kreskowy lub SKU",
       "inputPlaceholder": "Wprowadź kod kreskowy lub SKU...",
       "lookup": "Wyszukaj",
+      "useCode": "Użyj kodu",
       "lookingUp": "Wyszukiwanie produktu...",
       "notFound": "Produkt nie znaleziony",
       "notFoundDesc": "Nie znaleziono produktu z tym kodem kreskowym lub SKU",
@@ -3658,6 +3711,7 @@
       "required": "Wymaga zatwierdzenia"
     },
     "requestedBy": "Wnioskujący: {name}",
+    "completesOnApproval": "Przesunięcie ze stanowiska skanowania: zatwierdzenie księguje przesunięcie.",
     "decidedBy": {
       "approved": "Zatwierdził: {name}",
       "rejected": "Odrzucił: {name}"
@@ -4509,10 +4563,13 @@
       "cancelled": "Anulowano.",
       "sessionCancelled": "Sesja anulowana. Nic nie zostało przekazane.",
       "abandon": "Porzuć",
+      "unreadable": "Nieczytelny",
       "abandonArmed": "Zeskanuj Porzuć ponownie, aby odrzucić tę sesję i jej {units} zeskanowanych sztuk. Każde inne skanowanie ją zachowa.",
+      "heldPickHint": "Zeskanuj Porzuć, aby odrzucić tę kompletację i zwolnić jej sztuki.",
       "abandonKept": "Zachowano.",
       "nothingToCancel": "Nie ma czego anulować. Aby odrzucić tę sesję, użyj Porzuć.",
       "nothingToAbandon": "Brak otwartej sesji do porzucenia.",
+      "nothingUnreadable": "Nie ma czego weryfikować bez numeru seryjnego. Użyj opcji Nieczytelny zaraz po tym, jak weryfikacja poprosi o numer seryjny.",
       "expected": "Oczekiwane",
       "scanned": "Zeskanowane",
       "picked": "Skompletowane",
@@ -4522,6 +4579,7 @@
       "counted": "Zliczone",
       "onHand": "Na stanie",
       "unassigned": "Brak lokalizacji",
+      "otherWarehouses": "W innych magazynach",
       "batches": "Partie",
       "variants": "Warianty",
       "expires": "Traci ważność {date}",
@@ -4536,9 +4594,11 @@
       "short": "Za mało",
       "over": "Za dużo",
       "extra": "Nieoczekiwane",
+      "withoutSerial": "Zweryfikowano bez numeru seryjnego",
       "serial": "Numer seryjny {serial} ({status})",
       "batch": "Partia {batch}",
       "notAllocated": "Nieprzypisane do tego zamówienia",
+      "otherShipment": "Skompletowane w {shipment}",
       "batchSurplus": "Więcej niż zapisano (zeskanowano {scanned}, zapisano {recorded})",
       "documentChanged": "Ten dokument zmienił się po rozpoczęciu weryfikacji. Wynik porównuje z jego obecną wersją.",
       "rescan": "Cofnij i zeskanuj ponownie te jednostki"
@@ -4610,6 +4670,7 @@
         "quantities": "Ilości",
         "adjust": "Korekty",
         "count": "Liczenie",
+        "verify": "Weryfikacja",
         "modes": "Przepływy pracy"
       },
       "labels": {
@@ -4622,6 +4683,7 @@
         "ADD": "Dodaj zapas",
         "REMOVE": "Usuń zapas",
         "RECOUNT": "Przelicz następny towar od zera",
+        "UNREADABLE": "Nieczytelny: zweryfikuj bez numeru seryjnego",
         "QTY": "Ilość {qty}",
         "REASON": "Powód: {reason}",
         "MODE": "{workflow}"

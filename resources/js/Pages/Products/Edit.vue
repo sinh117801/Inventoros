@@ -13,11 +13,12 @@ import ProductSupplierManager from '@/Components/ProductSupplierManager.vue';
 import QuickAddModal from '@/Components/QuickAddModal.vue';
 import SKUGeneratorModal from '@/Components/SKUGeneratorModal.vue';
 import { Head, Link, useForm, router, usePage } from '@inertiajs/vue3';
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { formatPercent } from '@/lib/reportFormat';
 import { usePermissions } from '@/composables/usePermissions';
 import axios from 'axios';
+import BarcodeField from '@/Components/Products/BarcodeField.vue';
 import ImageUploader from '@/Components/ImageUploader.vue';
 import ProductTaxFields from '@/Components/ProductTaxFields.vue';
 import { formatMoney } from '@/lib/money';
@@ -105,10 +106,26 @@ const form = useForm({
     })),
     has_variants: props.product.has_variants || false,
     tracking_type: props.product.tracking_type || 'none',
+    // '' is null (asks for the serial at Verify, as 'required' does); a
+    // stored value is kept as it is.
+    verify_serial_scan: props.product.verify_serial_scan ?? '',
     type: props.product.type || 'standard',
     options: prepareExistingOptions(),
     variants: prepareExistingVariants(),
     suppliers: prepareExistingSuppliers(),
+});
+
+// "Required" keeps a stored 'required' and saves null otherwise.
+const verifySerialRequiredValue = props.product.verify_serial_scan === 'required' ? 'required' : '';
+
+// The setting only applies to serial-tracked products: cleared when the
+// tracking leaves serial, back to "Required" when it returns.
+watch(() => form.tracking_type, (type) => {
+    if (type !== 'serial') {
+        form.verify_serial_scan = '';
+    } else if (form.verify_serial_scan === '') {
+        form.verify_serial_scan = verifySerialRequiredValue;
+    }
 });
 
 // Variant management
@@ -306,7 +323,7 @@ const fieldError = 'mt-1 text-xs text-status-danger';
                             <!-- Barcode -->
                             <div>
                                 <label for="barcode" :class="fieldLabel">{{ t('products.create.barcode') }}</label>
-                                <input id="barcode" v-model="form.barcode" type="text" :class="fieldInput" />
+                                <BarcodeField v-model="form.barcode" :input-class="fieldInput" />
                                 <p v-if="form.errors.barcode" :class="fieldError">{{ form.errors.barcode }}</p>
                             </div>
 
@@ -525,6 +542,17 @@ const fieldError = 'mt-1 text-xs text-status-danger';
                                 </select>
                                 <p class="mt-1 text-xs text-text-tertiary">{{ t('products.form.inventoryTrackingHint') }}</p>
                                 <p v-if="form.errors.tracking_type" :class="fieldError">{{ form.errors.tracking_type }}</p>
+                            </div>
+
+                            <!-- Serial scan at Verify (serial-tracked products) -->
+                            <div v-if="form.tracking_type === 'serial'">
+                                <label for="verify_serial_scan" :class="fieldLabel">{{ t('products.form.verifySerialScan') }}</label>
+                                <select id="verify_serial_scan" v-model="form.verify_serial_scan" :class="fieldInput">
+                                    <option :value="verifySerialRequiredValue">{{ t('products.form.verifySerialScanRequired') }}</option>
+                                    <option value="optional">{{ t('products.form.verifySerialScanOptional') }}</option>
+                                </select>
+                                <p class="mt-1 text-xs text-text-tertiary">{{ t('products.form.verifySerialScanHint') }}</p>
+                                <p v-if="form.errors.verify_serial_scan" :class="fieldError">{{ form.errors.verify_serial_scan }}</p>
                             </div>
                         </div>
                     </div>

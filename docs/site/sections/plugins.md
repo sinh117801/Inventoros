@@ -169,9 +169,11 @@ Components can be placed on the dashboard, the product, order, purchase order, s
 
 ### Who can manage plugins
 
-Plugins are installed for the whole installation and run for every organization. Anyone with the View Plugins permission can browse them. Installing, updating, uploading, activating, deactivating and deleting a plugin needs the Manage Plugins permission in the plugin administrator organization: the organization set by `INVENTOROS_PLUGIN_ADMIN_ORG`, or, when that is not set, the first organization created (the one the installer set up). On a single-organization install this is simply your organization.
+Plugins are installed for the whole installation and run for every organization. Anyone with the View Plugins permission can browse them. Installing, updating, uploading, activating, deactivating and deleting a plugin needs the Manage Plugins permission in the plugin administrator organization: the organization set by `INVENTOROS_PLUGIN_ADMIN_ORG`, or, when that is not set, the first organization created (the one the installer set up). On a single-organization install this is simply your organization. Uploading, installing, updating and activating also need an administrator, because they add or run plugin code. A non-administrator given Manage Plugins through a custom role can deactivate and delete plugins only.
 
 Activate or deactivate a plugin over SSH with `php artisan plugin:activate my-plugin` and `php artisan plugin:deactivate my-plugin`.
+
+Every plugin upload, marketplace install and update, activation, deactivation and deletion made in the app is recorded in the activity log as a security event (`plugin.uploaded`, `plugin.installed`, `plugin.updated`, `plugin.activated`, `plugin.deactivated`, `plugin.deleted`), with the user who made it and the plugin's slug, version, source (upload, marketplace or local) and signature status. Changes made with the artisan commands over SSH are not recorded there.
 
 ### Installing from the marketplace
 
@@ -210,6 +212,8 @@ INVENTOROS_PLUGIN_PUBLIC_KEY=your-base64-public-key
 ```
 
 Generate a key pair with `php artisan update:signing-keypair`, then sign a plugin with `php artisan update:sign my-plugin.zip` (it reads the secret key from `INVENTOROS_UPDATE_SECRET_KEY`). The command writes the base64 signature to `my-plugin.zip.sig`; paste its contents into the signature field when you upload the ZIP. For production deployments that accept third-party plugins, requiring signatures is strongly recommended.
+
+While signatures are required, Inventoros also refuses a signed ZIP that is older than the highest version of that plugin installed on the server, even if the plugin was deleted in between, because the signature covers only the file and an older signed build would otherwise verify too. The record starts with 3.1.5: it covers plugins installed, updated from the marketplace or deleted from that version on, so a plugin deleted before the upgrade has none, and one already installed gets one when it is next updated or deleted. To roll a plugin back on purpose, set `INVENTOROS_PLUGIN_ALLOW_DOWNGRADE=true` for that upload, then remove it again. If the configuration is cached (`php artisan config:cache`, as in the production setup), run `php artisan config:cache` again, or restart the Docker container, after each change; otherwise the running app keeps the old value.
 
 ## Testing a plugin
 

@@ -1,5 +1,116 @@
 # Upgrade Guide
 
+## Upgrading from v3.2.0 to v3.2.1
+
+No migrations. Two things existing integrations may notice:
+
+- Product exports have two more columns, **Tracking Type** and **Verify Serial Scan**,
+  placed before **Inventoros Text Encoding**. A script that reads that marker by position
+  needs updating; reading it by heading keeps working. Importing a file with
+  `tracking_type` refuses to change the tracking type of a product that has stock or
+  serial or batch records.
+- `POST /api/v1/approvals/stock_transfer/{id}/approve` answers
+  `Request approved and completed` (instead of `Request approved`) when the approval also
+  booked a scan station move. Approval items gain `transfer_status`.
+
+## Upgrading from v3.1.5 to v3.2.0
+
+Verify at the scan station now asks for the serial on serial-tracked products. Scanning
+the product's own barcode for a line of the order or shipment being verified is refused
+with "Scan the serial number of ..." until the unit's serial is scanned, as pick already
+does. Variant lines and products that are not on the document are verified by barcode
+as before. To keep accepting a product's plain barcode at Verify, edit the product and
+set "Serial scan at Verify" to Optional (or send `"verify_serial_scan": "optional"` to
+the product API).
+
+When a unit's serial cannot be read, a user with the new `verify_without_serial`
+permission can verify it without the serial (**Unreadable**, or `CMD:UNREADABLE`).
+A migration grants it to the built-in Administrator and Manager roles; add it to custom
+roles that verify at the station. Print the command barcode sheet again to get
+`CMD:UNREADABLE`.
+
+The serial scanned at Verify must be one the order holds. When an order is created, its
+serial-tracked lines are given the oldest available serials; a pick at the scan station
+swaps the serials it picks onto the order, but picking any other way (a paper list, the
+shipment screen) does not. On such orders, Verify now reports "Serial ... is not
+allocated to ..." and a mismatch for the unit that was actually packed. If you pick
+outside the station, set "Serial scan at Verify" to Optional on those products, or pick
+them at the station.
+
+Approving a scan station move that was held for approval now books it: the transfer is
+completed as the approver, instead of waiting for someone to complete it on the transfer
+screen. A migration flags the station moves already waiting, so they are booked when
+approved too. Before updating, look through the station moves on Pending approvals: if
+the stock of one was already corrected some other way while it waited (a stock
+adjustment, or a second transfer), reject that request instead of approving it, or the
+stock moves twice. Transfers created on the transfer screen are approved as before.
+
+Approving a station move can now be refused: when the approver has no access to the
+source warehouse, or the source bin no longer holds the stock. The
+request keeps waiting, so it can be rejected instead. The web app shows the reason;
+`POST /api/v1/approvals/stock_transfer/{id}/approve` answers `422` with
+`"error": "invalid_state"`, and the MCP tool `decide_approval` and the GraphQL mutation
+`decideApproval` return an error with the same message. The approver needs
+`approve_stock_transfers`, not `transfer_stock`: an approver without `transfer_stock`
+books the move all the same.
+
+## Upgrading from v3.1.4 to v3.1.5
+
+API tokens now expire. A token from `POST /api/v1/login` stops working after 30 days;
+set `API_LOGIN_TOKEN_DAYS` to change this. A script that signs in once and keeps the
+token must sign in again when it gets `401`, or use a token created in Settings > API
+tokens instead. A token created with `POST /api/v1/tokens` expires after 90 days unless
+`expires_in_days` asks for 30 or 365, and never later than the token that created it.
+Tokens issued before the update keep the expiry they had.
+
+Organization email with Encryption "TLS" (the form's default) now requires the mail
+server to offer STARTTLS, and SendGrid always requires TLS. Before, "TLS" sent in plain
+text, password included, when the server did not offer it. A relay that has no TLS
+(a local Postfix with TLS off, an internal relay, Mailpit or MailHog) now stops that
+organization's mail. To tell: in Settings > Email, "Send test email" answers "The mail
+server did not offer TLS"; queued mail fails with "TLS required but neither TLS or
+STARTTLS are in use", and the log has a warning starting "Organization mail not sent:
+the mail server did not offer TLS". For such a relay, choose Encryption "None", and
+only when it is on a network you trust. The instance's own mailer (`MAIL_` settings in
+`.env`) is not affected.
+
+Sessions are now encrypted unless `SESSION_ENCRYPT=false` is set. Where it was off,
+everyone who is signed in is signed out once after the update and signs in again.
+Nothing else changes. An `.env` that sets `SESSION_ENCRYPT=false` keeps sessions
+unencrypted: installs made before 1.0.2 copied that line from `.env.example`. Check your
+`.env` and change it to `SESSION_ENCRYPT=true` unless you turned it off on purpose.
+
+Uploading a plugin, installing or updating one from the marketplace, and activating a
+plugin now need an administrator (of the plugin administrator organization) as well as
+the `manage_plugins` permission. A custom role that grants `manage_plugins` to someone
+who is not an administrator now only lets them deactivate and delete plugins; the other
+actions are hidden for them and answer `403`. Have an administrator do them instead.
+
+Sign-in is now also limited per account: after 20 wrong passwords for one email within
+an hour, counted from any address and for the web and the API together, sign-in for that
+email is refused, even with the right password, until the hour is up. A browser that has
+signed in to the account since this update (through the sign-in form or its "Remember me" cookie)
+is not held by this limit; that entry stops working when the password changes, except in
+the browser where users change their own password. API login has no such exemption, so
+give scripts a token from Settings > API tokens rather than having them call
+`/api/v1/login` again and again. Completing a password reset clears the limit for that
+account, and so does `php artisan inventoros:unlock-sign-in user@example.com` (on Docker:
+`docker compose -f docker-compose.prod.yml exec app php artisan inventoros:unlock-sign-in
+user@example.com`).
+
+New passwords must be at least 12 characters (8 before) and must not appear in a known
+data breach. This applies wherever a password is set: registration, invitations, password
+reset, the account and profile pages, users created or changed by an administrator, the
+installer, the customer portal, and the API (`POST /api/v1/users` and the user update
+endpoint), which answers `422` for a shorter or breached password. An integration that
+creates users with 8 to 11 character passwords must send longer ones. Passwords already
+stored are not checked again, so everyone keeps signing in as before. The breach check
+makes an outbound HTTPS request to `api.pwnedpasswords.com` each time a password is set;
+only the first five characters of the password's SHA-1 hash are sent. If the service
+cannot be reached the password is accepted after at most 5 seconds and a warning is
+logged. To turn the check off (for a server without internet access, for example), set
+`PASSWORD_CHECK_BREACHED=false`; the 12-character minimum still applies.
+
 ## Upgrading from v2.9.1 to v3.0.0
 
 Requirements are unchanged and there are no migrations. Back up first, then update the

@@ -47,6 +47,9 @@ final class StationController extends Controller
         ]);
 
         $session = isset($validated['session_id']) ? $this->ownSession($user, (int) $validated['session_id']) : null;
+        if ($session !== null) {
+            $this->station->authorizeSession($user, $session);
+        }
 
         // Picking and verifying look batch numbers up among the order's
         // products first: a batch number may be shared by several products.
@@ -103,18 +106,22 @@ final class StationController extends Controller
                 isset($validated['document_id']) ? (int) $validated['document_id'] : null,
             );
         } catch (StationRefusal $e) {
-            return $this->refused($e->getMessage());
+            return $this->refused($e->getMessage(), refusalCode: $e->refusalCode);
         }
 
-        return response()->json($this->state($user, $session));
+        // A pick reopened on an order held since it started: say why it
+        // cannot be picked now, so the picker can abandon it.
+        return response()->json($this->state($user, $session) + ['hold' => $this->station->pickHold($session)]);
     }
 
     public function show(Request $request, int $session): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
+        $model = $this->ownSession($user, $session);
+        $this->station->authorizeSession($user, $model);
 
-        return response()->json($this->state($user, $this->ownSession($user, $session)));
+        return response()->json($this->state($user, $model));
     }
 
     public function commit(Request $request, int $session): JsonResponse
@@ -136,12 +143,13 @@ final class StationController extends Controller
             'type' => ['nullable', 'string', 'in:'.implode(',', Commands::REASONS)],
             'reason' => ['nullable', 'string', 'max:255'],
             'reset' => ['nullable', 'boolean'],
+            'serial_unreadable' => ['nullable', 'boolean'],
         ]);
 
         try {
             $result = $this->station->commit($user, $model, $validated);
         } catch (StationRefusal $e) {
-            return $this->refused($e->getMessage());
+            return $this->refused($e->getMessage(), refusalCode: $e->refusalCode);
         }
 
         return $this->scanResponse($user, $model, $result);
@@ -161,7 +169,7 @@ final class StationController extends Controller
         try {
             $result = $this->station->undo($user, $original, $validated['client_id']);
         } catch (StationRefusal $e) {
-            return $this->refused($e->getMessage());
+            return $this->refused($e->getMessage(), refusalCode: $e->refusalCode);
         }
 
         return $this->scanResponse($user, $original->session, $result);
@@ -175,7 +183,7 @@ final class StationController extends Controller
         try {
             $model = $this->station->complete($user, $this->ownSession($user, $session));
         } catch (StationRefusal $e) {
-            return $this->refused($e->getMessage(), $e->rescan);
+            return $this->refused($e->getMessage(), $e->rescan, $e->refusalCode);
         }
 
         return response()->json($this->state($user, $model));
@@ -209,10 +217,13 @@ final class StationController extends Controller
 
     /**
      * @param  list<array<string, mixed>>  $rescan  units a refused pick completion asks to rescan
+     * @param  string|null  $refusalCode  machine-readable reason, when the refusal has one
      */
-    private function refused(string $message, array $rescan = []): JsonResponse
+    private function refused(string $message, array $rescan = [], ?string $refusalCode = null): JsonResponse
     {
-        return response()->json(['message' => $message, 'refused' => true] + ($rescan === [] ? [] : ['rescan' => $rescan]), 422);
+        return response()->json(['message' => $message, 'refused' => true]
+            + ($rescan === [] ? [] : ['rescan' => $rescan])
+            + ($refusalCode === null ? [] : ['refusal_code' => $refusalCode]), 422);
     }
 
     private function ownSession(User $user, int $id): ScanSession

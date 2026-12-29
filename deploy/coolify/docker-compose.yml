@@ -12,7 +12,7 @@
 
 services:
   app:
-    image: ghcr.io/inventoros/inventoros:${INVENTOROS_VERSION:-3.1.3}
+    image: ghcr.io/inventoros/inventoros:${INVENTOROS_VERSION:-3.2.1}
     environment:
       - SERVICE_URL_APP_8080
       - APP_URL=${SERVICE_URL_APP}
@@ -29,6 +29,7 @@ services:
       - DB_PASSWORD=${SERVICE_PASSWORD_64_POSTGRES}
       - INVENTOROS_SETUP_TOKEN=${SERVICE_PASSWORD_64_SETUPTOKEN}
       - SESSION_DRIVER=database
+      - SESSION_ENCRYPT=${SESSION_ENCRYPT:-true}
       - CACHE_STORE=database
       - QUEUE_CONNECTION=database
       - QUEUE_RUN_VIA_SCHEDULER=false
@@ -64,7 +65,7 @@ services:
       start_period: 60s
 
   worker:
-    image: ghcr.io/inventoros/inventoros:${INVENTOROS_VERSION:-3.1.3}
+    image: ghcr.io/inventoros/inventoros:${INVENTOROS_VERSION:-3.2.1}
     command: ["php", "artisan", "queue:work", "--tries=3", "--backoff=60,300,900", "--max-time=3600", "--sleep=3"]
     stop_grace_period: 660s
     environment:
@@ -81,6 +82,7 @@ services:
       - DB_USERNAME=${SERVICE_USER_POSTGRES}
       - DB_PASSWORD=${SERVICE_PASSWORD_64_POSTGRES}
       - SESSION_DRIVER=database
+      - SESSION_ENCRYPT=${SESSION_ENCRYPT:-true}
       - CACHE_STORE=database
       - QUEUE_CONNECTION=database
       - QUEUE_RUN_VIA_SCHEDULER=false
@@ -111,7 +113,7 @@ services:
       test: ["CMD", "true"]
 
   scheduler:
-    image: ghcr.io/inventoros/inventoros:${INVENTOROS_VERSION:-3.1.3}
+    image: ghcr.io/inventoros/inventoros:${INVENTOROS_VERSION:-3.2.1}
     command: ["php", "artisan", "schedule:work"]
     environment:
       - APP_URL=${SERVICE_URL_APP}
@@ -127,6 +129,7 @@ services:
       - DB_USERNAME=${SERVICE_USER_POSTGRES}
       - DB_PASSWORD=${SERVICE_PASSWORD_64_POSTGRES}
       - SESSION_DRIVER=database
+      - SESSION_ENCRYPT=${SESSION_ENCRYPT:-true}
       - CACHE_STORE=database
       - QUEUE_CONNECTION=database
       - QUEUE_RUN_VIA_SCHEDULER=false

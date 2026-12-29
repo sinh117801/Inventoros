@@ -685,6 +685,10 @@
       "leaveEmptyToDisable": "Laat leeg om uit te schakelen",
       "inventoryTracking": "Voorraadregistratie",
       "inventoryTrackingHint": "Kies hoe afzonderlijke eenheden van dit product worden geregistreerd.",
+      "verifySerialScan": "Serienummer scannen bij Controleren",
+      "verifySerialScanRequired": "Verplicht (standaard)",
+      "verifySerialScanOptional": "Optioneel",
+      "verifySerialScanHint": "Verplicht: Controleren op het scanstation vraagt het serienummer van elke eenheid. Optioneel: de barcode van het product wordt ook geaccepteerd.",
       "createCategoryFailed": "Categorie aanmaken mislukt. Probeer het opnieuw.",
       "createLocationFailed": "Locatie aanmaken mislukt. Probeer het opnieuw."
     },
@@ -849,6 +853,19 @@
     "index": {
       "description": "Klantbestellingen uit alle kanalen."
     }
+  },
+  "orderPlanning": {
+    "title": "Leveringsplan",
+    "hint": "Vergelijkt de magazijnen waartoe u toegang hebt. Dit is een momentopname: er wordt geen voorraad gereserveerd en de voorraad kan veranderen voordat de order wordt opgeslagen.",
+    "check": "Magazijnen vergelijken",
+    "failed": "Het plan kon niet worden geladen. Probeer opnieuw.",
+    "empty": "Geen toegankelijke actieve magazijnen.",
+    "ready": "Alle artikelen beschikbaar",
+    "shortfall": "Er ontbreekt {count} eenheid | Er ontbreken {count} eenheden",
+    "use": "Magazijn gebruiken",
+    "line": "{available} van {requested} beschikbaar; {incoming} onderweg",
+    "transfer": "{count} × {sku} overboeken vanuit {warehouse}",
+    "inKit": "(in set {kits})"
   },
   "purchaseOrders": {
     "title": "Inkooporders",
@@ -1659,6 +1676,7 @@
     "getStarted": "Begin door hierboven uw eerste plugin te uploaden.",
     "uploadsDisabled": "ZIP-uploads zijn uitgeschakeld op deze installatie. Ondertekende plugins kunnen nog steeds vanuit de marktplaats worden geïnstalleerd.",
     "browseMarketplace": "Marktplaats bekijken",
+    "adminRequired": "Voor het uploaden, installeren, bijwerken en activeren van plug-ins is een beheerder nodig. U kunt plug-ins deactiveren en verwijderen.",
     "managedElsewhere": "Plug-ins worden gedeeld door alle organisaties in deze installatie, dus alleen de plug-inbeheerorganisatie kan ze installeren, bijwerken of verwijderen.",
     "tabs": {
       "installed": "Geïnstalleerd",
@@ -1772,6 +1790,7 @@
       "passwordHint": "Laat leeg om het huidige wachtwoord te behouden",
       "secretSaved": "Opgeslagen. Laat leeg om te behouden.",
       "encryption": "Versleuteling",
+      "encryptionHint": "TLS vereist dat de server STARTTLS aanbiedt; kies “Geen” alleen voor een relay zonder TLS op een vertrouwd netwerk.",
       "tls": "TLS",
       "ssl": "SSL",
       "none": "Geen",
@@ -1957,7 +1976,7 @@
         "fullName": "Volledige naam",
         "emailAddress": "E-mailadres",
         "password": "Wachtwoord",
-        "minChars": "Minimaal 8 tekens",
+        "minChars": "Minimaal 12 tekens",
         "confirmPassword": "Wachtwoord bevestigen",
         "baseRole": "Basisrol",
         "member": "Lid",
@@ -2126,7 +2145,31 @@
         "invitation_sent": "Uitnodiging voor organisatie verstuurd",
         "invitation_accepted": "Uitnodiging voor organisatie geaccepteerd",
         "invitation_revoked": "Uitnodiging voor organisatie ingetrokken",
-        "user_roles_synced": "Aangepaste rollen van gebruiker gewijzigd"
+        "user_roles_synced": "Aangepaste rollen van gebruiker gewijzigd",
+        "warehouse_access_policy_changed": "Toegangsbeleid voor magazijnen gewijzigd",
+        "plugin_uploaded": "Plug-in geüpload",
+        "plugin_installed": "Plug-in geïnstalleerd",
+        "plugin_updated": "Plug-in bijgewerkt",
+        "plugin_activated": "Plug-in geactiveerd",
+        "plugin_deactivated": "Plug-in gedeactiveerd",
+        "plugin_deleted": "Plug-in verwijderd",
+        "auth_password_check_failed": "Onjuist wachtwoord bij het bevestigen van de identiteit",
+        "user_password_changed": "Wachtwoord gewijzigd",
+        "user_email_changed": "Aanmeld-e-mailadres gewijzigd",
+        "update_started": "Update gestart",
+        "update_finished": "Update voltooid",
+        "update_failed": "Update mislukt",
+        "backup_created": "Back-up gemaakt",
+        "backup_restored": "Back-up teruggezet",
+        "backup_restore_failed": "Terugzetten van back-up mislukt",
+        "backup_deleted": "Back-up verwijderd",
+        "webhook_created": "Webhook aangemaakt",
+        "webhook_updated": "Webhook gewijzigd",
+        "webhook_deleted": "Webhook verwijderd",
+        "settings_shipping_changed": "Verzendinstellingen gewijzigd",
+        "settings_exchange_rates_changed": "Wisselkoersinstellingen gewijzigd",
+        "serial_unreadable": "Gecontroleerd zonder serienummer (onleesbaar)",
+        "serial_unreadable_undone": "Controle zonder serienummer ongedaan gemaakt"
       },
       "subjects": {
         "Customer": "Klant",
@@ -2147,7 +2190,12 @@
         "User": "Gebruiker",
         "Warehouse": "Magazijn",
         "OrganizationInvitation": "Uitnodiging voor organisatie",
-        "Organization": "Organisatie"
+        "Plugin": "Plug-in",
+        "Webhook": "Webhook",
+        "ShippingSetting": "Verzendinstellingen",
+        "ExchangeRateSetting": "Wisselkoersinstellingen",
+        "Organization": "Organisatie",
+        "ScanSession": "Scansessie"
       },
       "title": "Activiteitenlogboek",
       "searchPlaceholder": "Activiteitsbeschrijvingen zoeken...",
@@ -2446,7 +2494,7 @@
         },
         "manage_plugins": {
           "label": "Plugins beheren",
-          "description": "Kan plugins installeren, activeren en verwijderen"
+          "description": "Kan plugins deactiveren en verwijderen. Plugincode installeren, bijwerken, uploaden of activeren vereist ook een beheerder"
         },
         "view_stock_audits": {
           "label": "Voorraadcontroles bekijken",
@@ -2467,6 +2515,10 @@
         "approve_stock_transfers": {
           "label": "Voorraadoverboekingen goedkeuren",
           "description": "Kan voorraadoverboekingen goedkeuren of afwijzen die goedkeuring nodig hebben voordat ze worden verzonden"
+        },
+        "verify_without_serial": {
+          "label": "Controleren zonder serienummer",
+          "description": "Kan aan het scanstation een eenheid van een product met serienummers controleren als het serienummer onleesbaar is"
         },
         "view_warehouses": {
           "label": "Magazijnen bekijken",
@@ -2785,7 +2837,7 @@
       "fullName": "Volledige naam",
       "email": "E-mailadres",
       "password": "Wachtwoord",
-      "passwordHint": "Minimaal 8 tekens",
+      "passwordHint": "Minimaal 12 tekens",
       "confirmPassword": "Wachtwoord bevestigen",
       "confirmPasswordHint": "Bevestig uw wachtwoord",
       "accessNote": "Dit beheerdersaccount heeft volledige toegang tot uw Inventoros-installatie.",
@@ -2892,6 +2944,7 @@
       "inputLabel": "Voer barcode of SKU in",
       "inputPlaceholder": "Voer barcode of SKU in...",
       "lookup": "Opzoeken",
+      "useCode": "Code gebruiken",
       "lookingUp": "Product opzoeken...",
       "notFound": "Product niet gevonden",
       "notFoundDesc": "Geen product gevonden met deze barcode of SKU",
@@ -3658,6 +3711,7 @@
       "required": "Goedkeuring vereist"
     },
     "requestedBy": "Aangevraagd door {name}",
+    "completesOnApproval": "Verplaatsing bij het scanstation: goedkeuren boekt de overboeking.",
     "decidedBy": {
       "approved": "Goedgekeurd door {name}",
       "rejected": "Afgewezen door {name}"
@@ -4509,10 +4563,13 @@
       "cancelled": "Geannuleerd.",
       "sessionCancelled": "Sessie geannuleerd. Er is niets overgedragen.",
       "abandon": "Verwerpen",
+      "unreadable": "Onleesbaar",
       "abandonArmed": "Scan Verwerpen nog eens om deze sessie en de {units} gescande eenheden te verwerpen. Elke andere scan behoudt ze.",
+      "heldPickHint": "Scan Verwerpen om deze verzameling te verwerpen en de eenheden vrij te geven.",
       "abandonKept": "Behouden.",
       "nothingToCancel": "Niets te annuleren. Gebruik Verwerpen om deze sessie te verwerpen.",
       "nothingToAbandon": "Er is geen open sessie om te verwerpen.",
+      "nothingUnreadable": "Niets om zonder serienummer te controleren. Gebruik Onleesbaar direct nadat de controle om een serienummer vraagt.",
       "expected": "Verwacht",
       "scanned": "Gescand",
       "picked": "Verzameld",
@@ -4522,6 +4579,7 @@
       "counted": "Geteld",
       "onHand": "Op voorraad",
       "unassigned": "Geen locatie",
+      "otherWarehouses": "In andere magazijnen",
       "batches": "Batches",
       "variants": "Varianten",
       "expires": "Vervalt op {date}",
@@ -4536,9 +4594,11 @@
       "short": "Te weinig",
       "over": "Te veel",
       "extra": "Niet verwacht",
+      "withoutSerial": "Gecontroleerd zonder serienummer",
       "serial": "Serienummer {serial} ({status})",
       "batch": "Batch {batch}",
       "notAllocated": "Niet toegewezen aan deze order",
+      "otherShipment": "Gepickt in {shipment}",
       "batchSurplus": "Meer dan geregistreerd ({scanned} gescand, {recorded} geregistreerd)",
       "documentChanged": "Dit document is gewijzigd nadat de controle begon. Het resultaat vergelijkt met de huidige versie.",
       "rescan": "Maak deze eenheden ongedaan en scan ze opnieuw"
@@ -4610,6 +4670,7 @@
         "quantities": "Hoeveelheden",
         "adjust": "Aanpassingen",
         "count": "Tellen",
+        "verify": "Controleren",
         "modes": "Workflows"
       },
       "labels": {
@@ -4622,6 +4683,7 @@
         "ADD": "Voorraad toevoegen",
         "REMOVE": "Voorraad verwijderen",
         "RECOUNT": "Volgende artikel opnieuw tellen vanaf nul",
+        "UNREADABLE": "Onleesbaar: controleren zonder serienummer",
         "QTY": "Hoeveelheid {qty}",
         "REASON": "Reden: {reason}",
         "MODE": "{workflow}"

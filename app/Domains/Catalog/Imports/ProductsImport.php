@@ -14,6 +14,7 @@ use App\Domains\Catalog\Support\ProductSpreadsheetValueBinder;
 use App\Domains\Organizations\Enums\Permission;
 use App\Domains\Organizations\Models\User;
 use App\Domains\Purchasing\Models\Supplier;
+use App\Domains\Stock\Enums\TrackingType;
 use App\Domains\Stock\Models\ProductLocation;
 use App\Domains\Stock\Models\StockAdjustment;
 use App\Domains\Stock\Services\ProductLocationStockService;
@@ -446,6 +447,14 @@ final class ProductsImport extends ProductSpreadsheetValueBinder implements Skip
             ->where('organization_id', $this->organizationId)
             ->first();
 
+        // Locked for the row's transaction, so the tracking check below and
+        // the stock it reads cannot change before the row is saved. Locked
+        // by id, once found: locking a SKU that does not exist would take a
+        // gap lock on MySQL and hold up other imports and product creation.
+        if ($product !== null) {
+            $product = Product::withTrashed()->whereKey($product->id)->lockForUpdate()->first() ?? $product;
+        }
+
         // Updating from a file that leaves a column out keeps that field: a
         // sku,name,price,stock sheet must not blank every product's
         // category, location, barcode, notes and status. A column that is
@@ -528,6 +537,8 @@ final class ProductsImport extends ProductSpreadsheetValueBinder implements Skip
                 }
             }
         }
+
+        $productData += $this->trackingData($row, $product);
 
         // A file without a tax_rate column leaves the rate alone (files made
         // before the column existed); a blank cell clears it.
@@ -692,6 +703,82 @@ final class ProductsImport extends ProductSpreadsheetValueBinder implements Skip
         }
 
         return $prices === [] ? null : $prices;
+    }
+
+    /**
+     * The row's tracking_type and verify_serial_scan. A missing column or a
+     * blank cell keeps the product's value (none and unset for a new one);
+     * any value other than the allowed ones fails the row, never guessed.
+     * The tracking type cannot change once the product (or one of its
+     * variants) has stock or serial or batch records, as those were booked
+     * under the old type; nor become serial or batch in a row that also
+     * books stock, which would hold units with no serial or batch records.
+     *
+     * @param  Collection<string, mixed>  $row
+     * @return array<string, string|null>
+     */
+    private function trackingData(Collection $row, ?Product $product): array
+    {
+        $data = [];
+
+        $type = strtolower(trim($this->textCell($row, 'tracking_type', 'Tracking type must be none, batch or serial.')));
+        if ($type !== '') {
+            // "lot" is what several other systems call a batch.
+            $type = $type === 'lot' ? TrackingType::BATCH->value : $type;
+            if (TrackingType::tryFrom($type) === null) {
+                throw new InvalidArgumentException('Tracking type must be none, batch or serial.');
+            }
+
+            $current = $product?->tracking_type?->value ?? TrackingType::NONE->value;
+            if ($product !== null && $type !== $current && $this->hasTrackedHistory($product)) {
+                throw new InvalidArgumentException("The tracking type cannot change from {$current} to {$type} while the product has stock or serial or batch records; the row was skipped.");
+            }
+            if ($product !== null && $type !== $current && $type !== TrackingType::NONE->value && (int) $row['stock'] !== 0) {
+                throw new InvalidArgumentException("The tracking type cannot change to {$type} in a row that also sets stock: import it with stock 0, then add the stock with its {$type} records. The row was skipped.");
+            }
+            $data['tracking_type'] = $type;
+        }
+
+        $scan = strtolower(trim($this->textCell($row, 'verify_serial_scan', 'Verify serial scan must be required or optional.')));
+        if ($scan !== '') {
+            if (! in_array($scan, [Product::VERIFY_SERIAL_REQUIRED, Product::VERIFY_SERIAL_OPTIONAL], true)) {
+                throw new InvalidArgumentException('Verify serial scan must be required or optional.');
+            }
+            // An export writes "required" for an unset product; reading it
+            // back keeps it unset, as both mean the same.
+            $unchanged = $scan === Product::VERIFY_SERIAL_REQUIRED && $product !== null && $product->verify_serial_scan === null;
+            if (! $unchanged) {
+                $data['verify_serial_scan'] = $scan;
+            }
+        }
+
+        return $data;
+    }
+
+    /**
+     * A text column's cell as a string. A spreadsheet TRUE or FALSE is not
+     * one of the allowed words, so it fails the row instead of reading as
+     * blank (and keeping the value) or as "1".
+     *
+     * @param  Collection<string, mixed>  $row
+     */
+    private function textCell(Collection $row, string $column, string $invalid): string
+    {
+        $value = $row->get($column, '');
+        if (is_bool($value)) {
+            throw new InvalidArgumentException($invalid);
+        }
+
+        return (string) $value;
+    }
+
+    private function hasTrackedHistory(Product $product): bool
+    {
+        // A product sold by variant keeps its units on the variants.
+        return (int) $product->stock !== 0
+            || $product->variants()->where('stock', '!=', 0)->exists()
+            || $product->serials()->exists()
+            || $product->batches()->exists();
     }
 
     /**

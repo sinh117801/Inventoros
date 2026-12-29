@@ -28,16 +28,16 @@ curl -X POST "${APP_URL}/api/v1/login" \
 
 If the account has two-factor authentication turned on, also send `code` (the current authenticator code) or `recovery_code`; without one the login is a `422`. To get a token for another organization you belong to, send its `organization_id` (the default is your home organization).
 
-The response contains the `token` (with `token_type: "Bearer"` and a short `user` object), shown only once. Store it securely. A login token is not limited to a list of abilities: it carries the user's full permissions in the organization it was issued for.
+The response contains the `token` (with `token_type: "Bearer"` and a short `user` object), shown only once. Store it securely. A login token is not limited to a list of abilities: it carries the user's full permissions in the organization it was issued for. It expires after 30 days (`expires_at` in the response); sign in again for a new one. Operators can change the lifetime with `API_LOGIN_TOKEN_DAYS`. Tokens issued before 3.1.5 keep the expiry they had.
 
 You can also create tokens in the app under **Settings > API tokens**. There you name the token and tick the permissions it may use, chosen from the permissions you hold; the token is shown once. **Read-only** ticks every permission that only looks, and a token can expire after 30, 90 or 365 days (never, by default). The same page lists your tokens with when each was last used and when it expires, and revokes them.
 
 Token management endpoints:
 
-- `POST /api/v1/login`. Issue a new token (rate-limited 5/min/IP).
+- `POST /api/v1/login`. Issue a new token (rate-limited 5/min/IP). After 20 wrong passwords for one email within an hour, counted together with the web sign-in and whatever the address, login for that email returns `429` with `Retry-After` until the hour is up. A completed password reset or `php artisan inventoros:unlock-sign-in <email>` clears it. Unlike the web sign-in, where a browser that has signed in to the account since 3.1.5 is not held by this limit, API login has no such exemption: anyone who knows the account's email can stop `/login` from issuing tokens for it by sending wrong passwords. Scripts and integrations should therefore not sign in with `/login` again and again; give them a long-lived token created under **Settings > API tokens** instead.
 - `POST /api/v1/logout`. Revoke the current token.
 - `GET /api/v1/user`. Get the authenticated user, their organization, every organization they belong to, and their permissions.
-- `POST /api/v1/tokens`. Create a named token with optional `abilities` (permission names). A new token is never broader than the token creating it or the user's own permissions, and only admins may request the `*` wildcard.
+- `POST /api/v1/tokens`. Create a named token with optional `abilities` (permission names). A new token is never broader than the token creating it or the user's own permissions, and only admins may request the `*` wildcard. Send `expires_in_days` (30, 90 or 365; default 90) to choose when it expires. A new token never outlives the token creating it: if the calling token expires sooner, the new one expires at the same moment. The response includes `expires_at`.
 - `DELETE /api/v1/tokens/{tokenId}`. Revoke one of your tokens by id.
 
 ## Multi-tenancy
@@ -111,9 +111,10 @@ Some errors come straight from the framework and carry only a `message`: a missi
 All paths are relative to `/api/v1`. See the OpenAPI spec for full schemas:
 
 - Auth: login / logout / user / token CRUD
-- Products: CRUD, plus nested options, variants, components, batches, serials
+- Products: CRUD, plus nested options, variants, components, batches, serials. `verify_serial_scan` (`required`, `optional` or `null`, which means required) says whether Verify at the scan station asks for the serial of a serial-tracked product or also accepts its plain barcode (`optional`); any other value is a `422`. GraphQL `Product`, `createProduct` and `updateProduct` have it too
 - Categories, Locations, Warehouses: CRUD
 - Orders: CRUD with line items; stock is decremented when the order is created. Plus `approve`, `reject` and `invoice/email`. Optional line and order discounts; totals are always computed on the server
+- Order fulfillment plan: `POST /orders/fulfillment-plan` (needs both `create_orders` and `view_products`) compares the warehouses the caller can access for an order before it is created. See below
 - Order payments: `GET /orders/{id}/payments` (`view_payments`), `POST /orders/{id}/payments`, `POST /orders/{id}/refunds` and `POST /orders/{id}/payments/{payment}/void` (`record_payments`)
 - Customers: CRUD plus `GET /customers/{id}/orders`
 - Returns (RMA): list, show, create, then `approve`, `receive` (restocks), `complete` or `reject`
@@ -126,7 +127,7 @@ All paths are relative to `/api/v1`. See the OpenAPI spec for full schemas:
 - Purchase Orders: CRUD plus `send`, `mark-sent`, `receive`, `cancel` and `submit-for-approval`. `send` emails the PO to the supplier; `mark-sent` moves a draft to sent without emailing anyone, for orders placed another way. Both refuse a draft that still needs approval. Create, update and receive accept at most 500 `items` per request. A purchase order created in the web app with more than 500 lines cannot have all its lines replaced or received in one API call; receive it in batches of up to 500 lines, or edit it in the web app.
 - Purchase orders in a currency other than the organization's carry an exchange rate snapshot (`exchange_rate`, `exchange_rate_from`, `exchange_rate_to`, `exchange_rate_provider`, `exchange_rate_effective_date`, `exchange_rate_retrieved_at`, `exchange_rate_source`, `exchange_rate_set_by`, `exchange_rate_locked_at`) and `converted_subtotal`, `converted_tax`, `converted_shipping`, `converted_total`; every PO also returns `organization_currency` and `organization_currency_total`. The same fields are on the GraphQL `PurchaseOrder` type. Create and update accept an optional `exchange_rate_mode` (`auto`, `manual`, `confirm`) and `exchange_rate`; `manual` and `confirm` need `override_purchase_order_exchange_rate`. See [Exchange rates](#exchange-rates).
 - Purchase order lines accept `tax_rate` (a percent such as `27` or `5`) or, without a rate, a `tax` amount, with the same rules as sales order lines: the server computes a rated line's tax on its net (quantity x unit cost; unit costs are always net), rounding each rate's tax once to the cent, and ignores any `tax` sent with the rate. A line is never taxed from the product's `tax_rate` unless you send it. On update, a line with an `id` that sends neither `tax_rate` nor `tax` keeps its rate or amount. The PO's `tax` is the line taxes plus the PO-level `tax`; a non-zero PO-level `tax` alongside any rated line is a `422` on `tax`. Shipping is never taxed. Responses carry each line's `tax_rate` and `tax` (`total` is subtotal plus tax) and, with lines loaded, the PO's `tax_breakdown` per rate with the amounts in the organization currency. GraphQL `PurchaseOrderItemInput` and `PurchaseOrderItem` have `tax_rate` (and the input `tax`).
-- Approvals: `GET /approvals` (what the caller may decide), `GET /approvals/mine` (the caller's own requests), and `POST /approvals/{type}/{id}/approve` or `/reject` for a `purchase_order`, `stock_adjustment`, `stock_transfer` or `sales_order` (needs the matching `approve_*` permission; rejecting needs notes)
+- Approvals: `GET /approvals` (what the caller may decide), `GET /approvals/mine` (the caller's own requests), and `POST /approvals/{type}/{id}/approve` or `/reject` for a `purchase_order`, `stock_adjustment`, `stock_transfer` or `sales_order` (needs the matching `approve_*` permission; rejecting needs notes). Approving a scan station move (`complete_on_approval: true`) also completes its transfer: the answer says `Request approved and completed`, with `transfer_status: completed`; when it cannot be, the answer is `422` `invalid_state` with the reason and the request keeps waiting
 - Work Orders: list, show, create, then `start`, `complete`, `cancel`, and delete while draft or cancelled. Variants, serial and batch allocation, tracked output and kits are described in the Work Orders section
 - Webhooks: CRUD, `regenerate-secret` and `deliveries`. The signing secret is returned only on create and regenerate
 - Users: list, show, create and update, with the same role-assignment guards as the web app
@@ -288,6 +289,8 @@ curl -X PATCH "${APP_URL}/api/v1/returns/17/items" \
 
 Subscribe a URL to any of these events under **Settings > Webhooks** or with `POST /api/v1/webhooks`. Each delivery is signed with HMAC-SHA256 of the request body using the webhook's secret, sent in the `X-Webhook-Signature` header (alongside `X-Webhook-Event` and `X-Webhook-Delivery`), and fires only after the change is committed. Active plugins can register events of their own.
 
+Each webhook created, changed or deleted, under Settings or over the API, is recorded in the activity log as a security event (`webhook.created`, `webhook.updated`, `webhook.deleted`) with who did it and the events. Because the activity log can be read by roles that cannot see webhooks, the URL is shortened to its scheme, host and port (a path becomes `/…` plus a short hash that tells two paths apart; user name, password, query string and fragment are dropped), and a change says whether the URL changed. The signing secret is never recorded: a regenerated secret shows only as `secret` in the list of changed fields.
+
 Delivery requires the PHP cURL extension with libcurl 7.59 or newer and direct
 outbound access to a public HTTP/HTTPS receiver. Each attempt validates the
 receiver's DNS addresses and pins that answer for its connection, while keeping
@@ -366,3 +369,7 @@ curl -X POST "${APP_URL}/graphql" \
 ## Versioning
 
 The current API is `v1`, served at `/api/v1`. Future incompatible changes will land at `/api/v2`; `v1` will continue to receive non-breaking additions.
+
+## Order fulfillment plan
+
+`POST /api/v1/orders/fulfillment-plan` compares warehouses for an order before it is created. Send `items` (1 to 100 lines, each with `product_id`, `product_variant_id` for a product sold by variant, and a positive integer `quantity`). It needs both `create_orders` and `view_products`, and returns up to 10 active warehouses the caller can access, ranked by how much of the order each can fill from its own bins, then by warehouse priority. Each candidate has `can_fulfill`, `missing_units` and `uncovered_units`, a line per SKU (`available`, `in_transit`, `shortfall`) and suggested bin transfers from the caller's other warehouses. Lines for the same SKU are combined. A kit line is planned through its components, as the order would take them, and those lines list the kit in `kit_skus`. Incoming stock is not counted as available, and product and bin reservations reduce what is available. The plan reserves and moves nothing; stock can change before the order is saved. The new order screen uses it to pick a warehouse or open a suggested transfer; MCP exposes `plan_order_fulfillment`.

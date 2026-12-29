@@ -5,20 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Print Barcode - {{ $product->name }}</title>
     <style>
-        @media print {
-            @page {
-                size: 2.5in 1in;
-                margin: 0;
-            }
-            body {
-                margin: 0;
-                padding: 0;
-            }
-            .no-print {
-                display: none;
-            }
-        }
-
         body {
             font-family: Arial, sans-serif;
             margin: 0;
@@ -35,7 +21,7 @@
             height: 1in;
             background: white;
             border: 1px solid #ccc;
-            padding: 0.1in;
+            padding: 0.06in 0.1in;
             box-sizing: border-box;
             text-align: center;
             display: flex;
@@ -57,16 +43,26 @@
         .product-sku {
             font-size: 7pt;
             color: #666;
-            margin-bottom: 4px;
+            margin-bottom: 1px;
+        }
+
+        /* The text keeps its height; the bars take what is left of the 1in. */
+        .product-name, .product-sku, .barcode-number, .barcode-type {
+            flex-shrink: 0;
         }
 
         .barcode-container {
-            margin: 2px 0;
+            flex: 1 1 0;
+            min-height: 0;
+            width: 100%;
+            margin: 1px 0;
+            display: flex;
+            justify-content: center;
         }
 
         .barcode-container svg {
             max-width: 100%;
-            height: auto;
+            height: 100%;
         }
 
         .barcode-number {
@@ -127,10 +123,36 @@
             font-size: 13px;
         }
 
+        .print-error {
+            position: fixed;
+            top: 70px;
+            left: 20px;
+            right: 20px;
+            font-size: 13px;
+            color: #b91c1c;
+        }
+
         .barcode-type {
             font-size: 6pt;
             color: #666;
             margin-top: 1px;
+        }
+
+        /* Last, so these win over the screen rules above. */
+        @media print {
+            @page {
+                size: 2.5in 1in;
+                margin: 0;
+            }
+            body {
+                margin: 0;
+                padding: 0;
+                min-height: 0;
+                background: white;
+            }
+            .no-print {
+                display: none;
+            }
         }
     </style>
 </head>
@@ -164,6 +186,10 @@
         <button type="submit">Apply</button>
     </form>
     </div>
+
+    @if($error)
+        <p class="print-error no-print" role="alert">{{ $error }}</p>
+    @endif
 
     <script nonce="{{ \Illuminate\Support\Facades\Vite::cspNonce() }}">
         document.getElementById('barcode-print-btn')?.addEventListener('click', function () {

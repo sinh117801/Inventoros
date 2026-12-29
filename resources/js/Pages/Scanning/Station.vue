@@ -17,11 +17,14 @@ import { Head, Link } from '@inertiajs/vue3';
 import axios from 'axios';
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Camera, History, Home, QrCode, Trash2, Undo2, Volume2, VolumeX, CheckCircle2 } from '@lucide/vue';
+import { Camera, EyeOff, History, Home, QrCode, Trash2, Undo2, Volume2, VolumeX, CheckCircle2 } from '@lucide/vue';
 import { duplicateFilter, isCommand, parseCommand, parseQuantity } from '@/lib/scanning/commands';
 import { abandonStep, cancelAction, isAbandonable, unitsOnLines } from '@/lib/scanning/abandon';
+import { openedFeedback } from '@/lib/scanning/opened';
 import { toneFor, undoTarget } from '@/lib/scanning/history';
+import { pickUnit } from '@/lib/scanning/pickUnit';
 import { createSender } from '@/lib/scanning/sender';
+import { offersUnreadable, unreadableRequest, unreadableRetry } from '@/lib/scanning/unreadable';
 import { setSoundEnabled, signal, soundEnabled } from '@/lib/scanning/feedback';
 
 const BarcodeScannerModal = defineAsyncComponent(() => import('@/Components/BarcodeScannerModal.vue'));
@@ -32,6 +35,7 @@ const props = defineProps({
     workflows: { type: Array, default: () => [] },
     canReceiveBlind: { type: Boolean, default: false },
     canReceivePo: { type: Boolean, default: false },
+    canVerifyWithoutSerial: { type: Boolean, default: false },
     reasons: { type: Array, default: () => [] },
     urls: { type: Object, required: true },
 });
@@ -56,6 +60,9 @@ const sound = ref(soundEnabled());
 const camera = ref(false);
 // The session id Abandon is armed for: a second Abandon discards it, anything else disarms.
 const abandonArmed = ref(null);
+// The verify scan refused for want of its serial, as { url, payload }: Unreadable
+// sends it again with serial_unreadable. Anything else scanned clears it.
+const unreadable = ref(null);
 const status = reactive({ kind: 'info', text: '' });
 
 const blank = () => ({
@@ -297,6 +304,10 @@ async function handle(text) {
     if (parsed?.name !== 'abandon' && parsed?.name !== 'cancel') {
         abandonArmed.value = null;
     }
+    // Unreadable only follows the refusal it answers.
+    if (parsed?.name !== 'unreadable') {
+        unreadable.value = null;
+    }
 
     if (text === '') {
         return confirm();
@@ -341,6 +352,8 @@ async function runCommand(command) {
             return done();
         case 'abandon':
             return abandon();
+        case 'unreadable':
+            return verifyUnreadable();
         case 'home':
             return goHome();
         case 'mode':
@@ -377,6 +390,7 @@ function goHome(announce = true) {
     workflow.value = null;
     session.value = null;
     abandonArmed.value = null;
+    unreadable.value = null;
     history.value = [];
     poLines.value = [];
     audit.value = null;
@@ -413,6 +427,8 @@ async function openSession(type, id) {
     });
     finished.value = null;
     applyState(data);
+
+    return data;
 }
 
 function applyState(data) {
@@ -455,8 +471,14 @@ async function handleCode(text) {
             return say('error', `${found.document.label}: ${prompt.value}`);
         }
         resetPending();
-        await openSession(found.type, found.document.id);
-        return say('success', `${found.document.label}. ${prompt.value}`);
+        const opened = await openSession(found.type, found.document.id);
+        const feedback = openedFeedback({
+            label: found.document.label,
+            prompt: prompt.value,
+            hold: opened?.hold,
+            abandonHint: t('scanStation.station.heldPickHint'),
+        });
+        return say(feedback.kind, feedback.text);
     }
 
     if (found.type === 'location') {
@@ -531,14 +553,13 @@ async function onProduct(found) {
     // A serial- or batch-tracked pick line records the unit picked: a product
     // barcode alone waits for the serial or batch number.
     if (w === 'pick') {
-        const tracking = trackingFor(found.product, found.variant);
-        pending.serial = tracking === 'serial' ? (found.serial ?? null) : null;
-        pending.batch = tracking === 'batch' ? (found.batch ?? null) : null;
-        if ((tracking === 'serial' && !pending.serial) || (tracking === 'batch' && !pending.batch)) {
-            pending.awaitUnit = tracking;
+        const unit = pickUnit(found, trackingFor(found.product, found.variant));
+        pending.serial = unit.serial;
+        pending.batch = unit.batch;
+        pending.awaitUnit = unit.awaitUnit;
+        if (unit.awaitUnit) {
             return say('info', prompt.value);
         }
-        pending.awaitUnit = null;
     }
 
     if (w === 'verify') {
@@ -575,6 +596,7 @@ async function commit() {
     rescan.value = [];
     applyState(data);
     announce(data);
+    unreadable.value = workflow.value === 'verify' ? unreadableRetry(data.scan, url, payload) : null;
 
     // The location stays for the next item (receiving into one bin, picking
     // from one bin); everything item-specific is cleared.
@@ -660,6 +682,24 @@ async function abandon() {
     applyState(data);
     session.value = null;
     return say('info', t('scanStation.station.sessionCancelled'));
+}
+
+// Verify the unit whose serial was just asked for without it: the refused
+// scan goes out again with serial_unreadable. The flag changes the sender's
+// key, so it carries a new client id (the refused id keeps its refusal).
+// The server checks verify_without_serial.
+async function verifyUnreadable() {
+    if (!unreadable.value) {
+        return say('error', t('scanStation.station.nothingUnreadable'));
+    }
+
+    const { url, payload } = unreadableRequest(unreadable.value);
+    const data = await sender.send(JSON.stringify([url, payload]), (clientId) => axios.post(url, { ...payload, client_id: clientId }).then((r) => r.data));
+    // Kept until the resend gets an answer, so a retry after a network
+    // error reuses the same client id.
+    unreadable.value = null;
+    applyState(data);
+    announce(data);
 }
 
 async function undoLast() {
@@ -866,8 +906,10 @@ const tool = 'min-h-11';
                         <li v-for="row in finished.summary.short" :key="`s-${row.label}`">{{ t('scanStation.station.short') }}: {{ row.label }} ({{ row.scanned }} / {{ row.expected }})</li>
                         <li v-for="row in finished.summary.over" :key="`o-${row.label}`">{{ t('scanStation.station.over') }}: {{ row.label }} ({{ row.scanned }} / {{ row.expected }})</li>
                         <li v-for="row in finished.summary.extra" :key="`e-${row.label}`">{{ t('scanStation.station.extra') }}: {{ row.label }} ({{ row.scanned }})</li>
+                        <li v-for="row in finished.summary.without_serial ?? []" :key="`w-${row.label}`" data-testid="without-serial">{{ t('scanStation.station.withoutSerial') }}: {{ row.label }} ({{ row.count }})</li>
                         <li v-for="(unit, index) in finished.summary.mismatched_units ?? []" :key="`m-${unit.kind ?? ''}-${unit.type}-${unit.code}-${index}`" data-testid="mismatched-unit">
                             <template v-if="unit.kind === 'surplus'">{{ t('scanStation.station.batchSurplus', { scanned: unit.scanned, recorded: unit.recorded }) }}</template>
+                            <template v-else-if="unit.kind === 'other_shipment'">{{ t('scanStation.station.otherShipment', { shipment: unit.shipment }) }}</template>
                             <template v-else>{{ t('scanStation.station.notAllocated') }}</template>: {{ unit.code }} <span v-if="unit.label" class="text-text-tertiary">({{ unit.label }})</span>
                         </li>
                     </ul>
@@ -952,7 +994,7 @@ const tool = 'min-h-11';
                 <p v-if="result.batch">{{ t('scanStation.station.batch', { batch: result.batch.batch_number }) }} ({{ result.batch.quantity }})</p>
                 <p v-if="result.serial">{{ t('scanStation.station.serial', { serial: result.serial.serial_number, status: result.serial.status }) }}</p>
                 <template v-if="result.details">
-                    <TableViewport v-if="result.details.locations.length" :label="t('scanStation.station.location')" class="w-full overflow-x-auto">
+                    <TableViewport v-if="result.details.locations.length || result.details.other_warehouses > 0" :label="t('scanStation.station.location')" class="w-full overflow-x-auto">
                         <table class="w-full text-base">
                             <thead>
                                 <tr class="text-xs uppercase tracking-wide text-text-tertiary">
@@ -964,6 +1006,10 @@ const tool = 'min-h-11';
                                 <tr v-for="row in result.details.locations" :key="row.location_id" class="border-t border-border-subtle">
                                     <td class="px-2 py-2">{{ row.code || row.name }} <span v-if="row.warehouse" class="text-sm text-text-tertiary">{{ row.warehouse }}</span></td>
                                     <td class="px-2 py-2 text-end font-bold tabular-nums">{{ row.quantity }}</td>
+                                </tr>
+                                <tr v-if="result.details.other_warehouses > 0" class="border-t border-border-subtle">
+                                    <td class="px-2 py-2 text-text-tertiary">{{ t('scanStation.station.otherWarehouses') }}</td>
+                                    <td class="px-2 py-2 text-end font-bold tabular-nums">{{ result.details.other_warehouses }}</td>
                                 </tr>
                                 <tr v-if="result.details.unassigned > 0" class="border-t border-border-subtle">
                                     <td class="px-2 py-2 text-text-tertiary">{{ t('scanStation.station.unassigned') }}</td>
@@ -1019,6 +1065,18 @@ const tool = 'min-h-11';
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <h2 class="text-lg font-bold text-text-primary">{{ t('scanStation.station.history') }}</h2>
                     <div class="flex flex-wrap gap-2">
+                        <Button
+                            v-if="workflow === 'verify' && offersUnreadable(unreadable, canVerifyWithoutSerial)"
+                            variant="secondary"
+                            size="sm"
+                            :class="tool"
+                            tabindex="-1"
+                            data-testid="unreadable"
+                            @click="enqueue('CMD:UNREADABLE', false)"
+                        >
+                            <EyeOff :size="16" aria-hidden="true" />
+                            {{ t('scanStation.station.unreadable') }}
+                        </Button>
                         <Button variant="secondary" size="sm" :class="tool" tabindex="-1" @click="enqueue('CMD:UNDO', false)">
                             <Undo2 :size="16" aria-hidden="true" />
                             {{ t('scanStation.station.undoLast') }}

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Domains\Organizations\Models\Organization;
+use App\Domains\Organizations\Rules\CurrentPassword;
+use App\Domains\Organizations\Services\KnownSignInDevice;
 use App\Domains\Organizations\Services\OrganizationMembershipService;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\SetLocale;
@@ -90,7 +92,7 @@ class AccountSettingsController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|email|max:255|unique:users,email,'.$user->id,
             // Changing the sign-in email needs the current password.
-            'current_password' => $changesEmail ? ['required', 'string', 'current_password'] : ['exclude'],
+            'current_password' => $changesEmail ? ['required', 'string', new CurrentPassword($user)] : ['exclude'],
         ]);
 
         $user->name = $validated['name'];
@@ -116,18 +118,17 @@ class AccountSettingsController extends Controller
         $user = $request->user();
 
         $validated = $request->validate([
-            'current_password' => 'required|string',
-            'password' => ['required', 'string', 'confirmed', Password::min(8)],
+            'current_password' => ['required', 'string', new CurrentPassword($user, __('auth.password'))],
+            'password' => ['required', 'string', 'confirmed', Password::defaults()],
         ]);
-
-        // Verify current password
-        if (! Hash::check($validated['current_password'], $user->password)) {
-            return redirect()->back()->withErrors(['current_password' => __('auth.password')]);
-        }
 
         $user->update([
             'password' => Hash::make($validated['password']),
         ]);
+
+        // This browser stays known for the per-account sign-in limit; the
+        // entries other browsers hold were for the old password.
+        app(KnownSignInDevice::class)->markKnown($user, $request);
 
         return redirect()->back()->with('success', __('Password updated successfully.'));
     }

@@ -2,7 +2,8 @@
 import { useId as useFieldId } from 'vue';
 const fieldIdPrefix = useFieldId();
 import DialogSurface from '@/Components/DialogSurface.vue';
-import { ref, watch } from 'vue';
+import { ref } from 'vue';
+import { watchModalOpen } from '@/lib/scanning/modalOpen';
 import BarcodeScanner from '@/Components/BarcodeScanner.vue';
 import axios from 'axios';
 
@@ -30,17 +31,18 @@ const foundVariant = ref(null);
 const foundLocation = ref(null);
 const scannerMode = ref('camera'); // 'camera' or 'manual'
 
-watch(() => props.show, (newVal) => {
-    if (newVal) {
+watchModalOpen(() => props.show, {
+    onOpen: () => {
         scannerEnabled.value = scannerMode.value === 'camera';
         errorMessage.value = '';
         foundProduct.value = null;
         foundVariant.value = null;
         foundLocation.value = null;
         manualCode.value = '';
-    } else {
+    },
+    onClose: () => {
         scannerEnabled.value = false;
-    }
+    },
 });
 
 const lookupBarcode = async (code) => {
@@ -213,7 +215,7 @@ const selectProduct = () => {
                                     <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                                     <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
                                 </svg>
-                                {{ t('components.barcodeScanner.lookup') }}
+                                {{ raw ? t('components.barcodeScanner.useCode') : t('components.barcodeScanner.lookup') }}
                             </button>
                         </div>
 

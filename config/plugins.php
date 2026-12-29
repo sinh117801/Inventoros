@@ -11,9 +11,10 @@ return [
     |
     | Uploading a plugin grants arbitrary PHP execution inside the running
     | application: the ZIP is extracted into /plugins and the manifest's
-    | main_file is require_once'd at activation time. Anyone with the
-    | manage_plugins permission can perform this — meaning an admin
-    | account compromise becomes server RCE.
+    | main_file is require_once'd at activation time. Uploading needs an
+    | administrator with the manage_plugins permission in the plugin
+    | administrator organization (below), so an admin account compromise
+    | becomes server RCE.
     |
     | This flag controls whether the upload endpoint is reachable at all.
     | When false (the default), POST /admin/plugins/upload returns an
@@ -36,6 +37,10 @@ return [
     | upload, activate, deactivate or delete plugins: the organization with
     | this id, or when unset, the first organization created (the one the
     | installer set up). On a single-organization install nothing changes.
+    |
+    | Installing, updating, uploading or activating plugin code also needs
+    | an administrator; manage_plugins alone only allows deactivating and
+    | deleting.
     |
     */
 
@@ -84,5 +89,25 @@ return [
 
         'public_key' => (string) env('INVENTOROS_PLUGIN_PUBLIC_KEY', ''),
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Signed plugin downgrades
+    |--------------------------------------------------------------------------
+    |
+    | A signature covers only the ZIP's bytes, so any older build the key ever
+    | signed verifies too. While signatures are required, an upload older
+    | than the highest version of that plugin installed, updated or deleted
+    | here since 3.1.5 (deleting the plugin does not reset this) is refused.
+    | Set this to true only to roll a plugin back on purpose, then set it
+    | back to false. Run `php artisan config:cache` (or restart the
+    | container) after each change when the configuration is cached.
+    |
+    */
+
+    'allow_downgrade' => filter_var(
+        env('INVENTOROS_PLUGIN_ALLOW_DOWNGRADE', false),
+        FILTER_VALIDATE_BOOL
+    ),
 
 ];

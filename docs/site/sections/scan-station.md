@@ -4,7 +4,7 @@ The scan field keeps focus, so a scanner can type a code and press Enter at any 
 
 ## Workflows and permissions
 
-The station has no permissions of its own. Resolving a scan needs `view_products`, and each workflow needs the core permissions that guard the same change on the other screens. The menu shows only the workflows you may run, and the server checks again on every request.
+The workflows have no permissions of their own (the station's only one is `verify_without_serial`, below). Resolving a scan needs `view_products`, and each workflow needs the core permissions that guard the same change on the other screens. The menu shows only the workflows you may run, and the server checks again on every request.
 
 | Workflow | What it does | Permissions |
 |---|---|---|
@@ -19,7 +19,7 @@ The station has no permissions of its own. Resolving a scan needs `view_products
 | Verify | Checks a shipment by scan | `view_orders` and `view_shipments` |
 | Count | Records counts into a stock audit that is in progress | `manage_stock_audits` |
 
-Every change goes through the same core service as the other screens, so approvals, warehouse access, the stock ledger and plugin hooks apply as usual. A blind receipt or an adjustment can be held for approval, and so can a move. Picking and verifying never change stock. When a pick is finished, the station creates a pending manual shipment with the picked units; pack, label and ship it from the order.
+Every change goes through the same core service as the other screens, so approvals, warehouse access, the stock ledger and plugin hooks apply as usual. A blind receipt or an adjustment can be held for approval, and so can a move. Approving a held move also completes it, since the goods have already moved; if it cannot be completed then, the approval is refused with the reason and the move keeps waiting. Picking and verifying never change stock. When a pick is finished, the station creates a pending manual shipment with the picked units; pack, label and ship it from the order.
 
 ## Keys and command barcodes
 
@@ -29,6 +29,7 @@ Every change goes through the same core service as the other screens, so approva
 - Type `x12` or `*12`, or scan `CMD:QTY:12`, to set the quantity. When adjusting, `+5` and `-3` set the quantity and direction, and `CMD:ADD` and `CMD:REMOVE` set the direction.
 - `CMD:REASON:DAMAGE` sets the adjustment type. The types are `MANUAL`, `RECOUNT`, `DAMAGE`, `LOSS`, `RETURN` and `CORRECTION`.
 - `CMD:RECOUNT` starts the next counted line again from zero.
+- `CMD:UNREADABLE`, right after Verify asks for a serial, verifies that unit without it (needs `verify_without_serial`). Print the command sheet again if yours does not have it.
 
 **Command barcodes** (`/scan/commands`) prints every command as a barcode to keep at the station.
 
@@ -57,6 +58,10 @@ A scanned serial must be available and not held by a reservation. A scanned batc
 
 The same serial cannot be picked in two open sessions for the same order. If any unit fails the final check, nothing is written, no shipment is created, and the station lists the units to undo and scan again.
 
+Verify asks for the serial too. On a line of the order or shipment for a serial-tracked product, scanning the product's own barcode is refused with "Scan the serial number of ...". To accept the plain barcode for a product, set **Serial scan at Verify** to Optional on the product (shown when its tracking is serial numbers). Variant lines, and products that are not on the document, are verified by barcode as before.
+
+If a unit's serial label cannot be read, a user with `verify_without_serial` (Administrators and Managers have it) can press **Unreadable** or scan `CMD:UNREADABLE` right after the refusal. The unit is verified without its serial, and the activity log records who did it, in which session and for which product. Undoing that scan adds a second entry saying who undid it; the first one stays as it was. Others are refused with "You may not verify without the serial." When the session is done, its summary lists how many units of each line were verified without their serial.
+
 ## Lookups outside the station
 
 The REST endpoint `GET /api/v1/barcode/{code}` and the MCP tool `lookup_barcode` resolve codes the same way as the in-app scanner. They now also find batch and serial numbers and return the product with `batch` or `serial` filled in. They never match document numbers. A code that matched a product before still matches the same product.
@@ -67,4 +72,4 @@ Core does not parse GS1 itself. A plugin can parse labels such as GS1-128 with t
 
 **History** (`/scan/history`) shows the latest 200 scans: an admin sees everyone's, and other users see their own. An admin also sees open sessions and can cancel one that someone left open, which frees the units an open pick session holds. Cancelling only closes the session.
 
-The scheduler runs `scan:prune-history` daily at 04:20. It deletes scans and finished or cancelled sessions older than 180 days; pass `--days` to keep a different number. Open sessions are always kept, and the adjustments, transfers, shipments and counts the scans made are never deleted.
+The scheduler runs `scan:prune-history` daily at 04:20. It deletes scans and finished or cancelled sessions older than 180 days; pass `--days` to keep a different number. Open sessions are always kept, and so is a finished pick whose order has not shipped yet. The adjustments, transfers, shipments and counts the scans made are never deleted.

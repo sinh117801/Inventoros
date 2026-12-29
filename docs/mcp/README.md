@@ -34,6 +34,8 @@ curl -X POST "${APP_URL}/api/v1/login" \
   -d '{"email":"you@example.com","password":"...","device_name":"Claude Desktop"}'
 ```
 
+A token from login expires after 30 days (`API_LOGIN_TOKEN_DAYS`); for a long-lived connection create one in Settings > API tokens instead.
+
 The token's user provides the **organization scope** (every list/read/write is filtered by `organization_id`) and the **permission set** (each tool checks `hasAnyPermission([...])` before executing).
 
 Requests without a valid token receive `401`. Tools and resources called through an authenticated request but lacking the right permission return an MCP error response with `isError: true`.
@@ -112,7 +114,7 @@ Call `who_am_i` first to confirm the token works.
 
 ## Tool catalog
 
-34 tools across 9 groups. Tools marked **destructive** change data; clients should confirm before calling them.
+35 tools across 9 groups. Tools marked **destructive** change data; clients should confirm before calling them.
 
 ### Identity
 
@@ -147,6 +149,7 @@ Call `who_am_i` first to confirm the token works.
 | `list_orders` | `view_orders` | Paginated orders with filters for status, source, warehouse, date range. |
 | `get_order` | `view_orders` | Single order with line items. |
 | `create_order` | `create_orders` | Create an order; decrements stock per item; fails if any line is short. Accepts optional line and order discounts (applied before tax), and per-line `tax_rate` (the server computes the line tax) or `tax` amounts. **Destructive**. |
+| `plan_order_fulfillment` | `create_orders` and `view_products` | Compare the warehouses you can access for an order before creating it: which can fill every line, shortages, incoming transfers and suggested bin transfers. Kit lines are planned through their components. Reserves and changes nothing. |
 | `email_order_invoice` | `edit_orders` | Email the order's invoice PDF to the customer, with optional CC and message. `to` and CC must be addresses on file for the order's customer or users of the organization; pass a customer contact as `to` to reach someone else at the customer. Other recipients need the web UI. Assigns the invoice number on first use. **Destructive**. |
 | `record_payment` | `record_payments` | Record a payment against an order. Partial payments are fine; a payment above the balance due needs `allow_overpayment`; cancelled orders are refused. **Destructive**. |
 
@@ -174,8 +177,8 @@ Call `who_am_i` first to confirm the token works.
 
 | Tool | Permissions | Purpose |
 |---|---|---|
-| `list_pending_approvals` | no single permission | Returns only the purchase orders, stock adjustment requests, stock transfers and sales orders the caller may decide, oldest first, at most 100 (`limited` is true when there may be more). Each item carries the `type` and `id` to pass to `decide_approval`. |
-| `decide_approval` | `approve_purchase_orders`, `approve_stock_adjustments`, `approve_stock_transfers` or `approve_orders`, by `type` | Approve or reject a pending request; rejecting needs notes. **Destructive**. |
+| `list_pending_approvals` | no single permission | Returns only the purchase orders, stock adjustment requests, stock transfers and sales orders the caller may decide, oldest first, at most 100 (`limited` is true when there may be more). Each item carries the `type` and `id` to pass to `decide_approval`, and for a stock transfer `complete_on_approval` and `transfer_status`. |
+| `decide_approval` | `approve_purchase_orders`, `approve_stock_adjustments`, `approve_stock_transfers` or `approve_orders`, by `type` | Approve or reject a pending request; rejecting needs notes. Approving a scan station move (`complete_on_approval: true`) also completes its transfer, as the caller, and the answer says so ("Request approved and completed: transfer ST-… is booked and its stock has moved.", with `transfer_status: completed`); when it cannot be completed (no access to the source warehouse, or the source bin no longer holds the stock) the tool returns an error with the reason and nothing is approved. **Destructive**. |
 
 ### Manufacturing
 
@@ -191,7 +194,7 @@ Call `who_am_i` first to confirm the token works.
 | Tool | Permissions | Purpose |
 |---|---|---|
 | `create_product` | `create_products` | Create a new product. **Destructive**. |
-| `update_product` | `edit_products` | Change fields of an existing product (prices, tax rate, names, reorder levels, barcode, category, location, active flag, backorder, release date). Only the fields passed change. Stock moves through `adjust_stock`; variants, options, images and supplier links stay in the web UI and REST API. **Destructive**. |
+| `update_product` | `edit_products` | Change fields of an existing product (prices, tax rate, names, reorder levels, barcode, category, location, active flag, backorder, release date, serial scan at Verify). Only the fields passed change. Stock moves through `adjust_stock`; variants, options, images and supplier links stay in the web UI and REST API. **Destructive**. |
 
 Tool names changed in v2.0.0 from the kebab-case class names (`list-orders-tool`) to the snake_case names above. See `UPGRADE.md` for the full mapping.
 

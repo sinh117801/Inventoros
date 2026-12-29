@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Auth;
 
+use App\Domains\Organizations\Models\User;
+use App\Domains\Organizations\Services\AccountLoginLimiter;
+use App\Domains\Organizations\Services\KnownSignInDevice;
 use Illuminate\Auth\Events\Lockout;
+use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -14,11 +19,14 @@ use Illuminate\Validation\ValidationException;
 /**
  * Form request for handling user authentication.
  *
- * Validates credentials and manages rate limiting for login attempts.
+ * Validates credentials and manages rate limiting for login attempts: per
+ * email and client address, and per account whatever the address (see
+ * AccountLoginLimiter).
  */
 final class LoginRequest extends FormRequest
 {
     public const MAX_LOGIN_ATTEMPTS = 5;
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -30,7 +38,7 @@ final class LoginRequest extends FormRequest
     /**
      * Get the validation rules that apply to the request.
      *
-     * @return array<string, \Illuminate\Contracts\Validation\ValidationRule|array<mixed>|string>
+     * @return array<string, ValidationRule|array<mixed>|string>
      */
     public function rules(): array
     {
@@ -43,7 +51,7 @@ final class LoginRequest extends FormRequest
     /**
      * Attempt to authenticate the request's credentials.
      *
-     * @throws \Illuminate\Validation\ValidationException
+     * @throws ValidationException
      */
     public function authenticate(): void
     {
@@ -51,6 +59,7 @@ final class LoginRequest extends FormRequest
 
         if (! Auth::attempt($this->only('email', 'password'), $this->boolean('remember'))) {
             RateLimiter::hit($this->throttleKey());
+            app(AccountLoginLimiter::class)->recordFailure($this->string('email')->value());
 
             throw ValidationException::withMessages([
                 'email' => trans('auth.failed'),
@@ -58,28 +67,40 @@ final class LoginRequest extends FormRequest
         }
 
         RateLimiter::clear($this->throttleKey());
+        app(AccountLoginLimiter::class)->clear($this->string('email')->value());
+
+        // This browser now knows the password, so the account's failed
+        // sign-in budget no longer applies to it (see KnownSignInDevice).
+        $user = Auth::user();
+        if ($user instanceof User) {
+            Cookie::queue(app(KnownSignInDevice::class)->cookieFor($user, $this));
+        }
     }
 
     /**
      * Ensure the login request is not rate limited.
      *
-     * @throws \Illuminate\Validation\ValidationException
+     * @throws ValidationException
      */
     public function ensureIsNotRateLimited(): void
     {
-        if (! RateLimiter::tooManyAttempts($this->throttleKey(), self::MAX_LOGIN_ATTEMPTS)) {
+        $account = app(AccountLoginLimiter::class);
+        $email = $this->string('email')->value();
+
+        if (RateLimiter::tooManyAttempts($this->throttleKey(), self::MAX_LOGIN_ATTEMPTS)) {
+            $seconds = RateLimiter::availableIn($this->throttleKey());
+        } elseif ($account->tooManyFailures($email) && ! app(KnownSignInDevice::class)->recognises($this, $email)) {
+            // A browser that signed in to this account before is exempt, so
+            // someone spending the budget cannot keep the owner out.
+            $seconds = $account->secondsUntilAvailable($email);
+        } else {
             return;
         }
 
         event(new Lockout($this));
 
-        $seconds = RateLimiter::availableIn($this->throttleKey());
-
         throw ValidationException::withMessages([
-            'email' => trans('auth.throttle', [
-                'seconds' => $seconds,
-                'minutes' => ceil($seconds / 60),
-            ]),
+            'email' => AccountLoginLimiter::lockoutMessage($seconds),
         ]);
     }
 

@@ -685,6 +685,10 @@
       "leaveEmptyToDisable": "Devre dışı bırakmak için boş bırakın",
       "inventoryTracking": "Envanter Takibi",
       "inventoryTrackingHint": "Bu ürünün tekil birimlerinin nasıl takip edileceğini seçin.",
+      "verifySerialScan": "Doğrulamada seri numarası taraması",
+      "verifySerialScanRequired": "Zorunlu (varsayılan)",
+      "verifySerialScanOptional": "İsteğe bağlı",
+      "verifySerialScanHint": "Zorunlu: tarama istasyonundaki doğrulama her birimin seri numarasını ister. İsteğe bağlı: ürünün kendi barkodu da kabul edilir.",
       "createCategoryFailed": "Kategori oluşturulamadı. Lütfen tekrar deneyin.",
       "createLocationFailed": "Konum oluşturulamadı. Lütfen tekrar deneyin."
     },
@@ -849,6 +853,19 @@
     "index": {
       "description": "Tüm kanallardan gelen müşteri siparişleri."
     }
+  },
+  "orderPlanning": {
+    "title": "Sipariş hazırlama planı",
+    "hint": "Erişebildiğiniz depoları karşılaştırır. Yalnızca anlık bir görüntüdür: stok ayırmaz ve sipariş kaydedilmeden önce stok değişebilir.",
+    "check": "Depoları karşılaştır",
+    "failed": "Plan yüklenemedi. Tekrar deneyin.",
+    "empty": "Erişilebilir etkin depo yok.",
+    "ready": "Tüm ürünler mevcut",
+    "shortfall": "{count} birim eksik | {count} birim eksik",
+    "use": "Depoyu kullan",
+    "line": "{requested} birimin {available} birimi mevcut; {incoming} birim yolda",
+    "transfer": "{warehouse} deposundan {count} × {sku} aktar",
+    "inKit": "({kits} setinde)"
   },
   "purchaseOrders": {
     "title": "Satın Alma Siparişleri",
@@ -1659,6 +1676,7 @@
     "getStarted": "Yukarıdan ilk eklentinizi yükleyerek başlayın.",
     "uploadsDisabled": "Bu kurulumda ZIP yüklemeleri kapalı. İmzalı eklentiler yine de pazar yerinden yüklenebilir.",
     "browseMarketplace": "Pazar yerine göz atın",
+    "adminRequired": "Eklenti yüklemek, kurmak, güncellemek ve etkinleştirmek için yönetici gerekir. Eklentileri devre dışı bırakabilir ve silebilirsiniz.",
     "managedElsewhere": "Eklentiler bu kurulumdaki tüm kuruluşlar tarafından paylaşılır, bu yüzden yalnızca eklenti yöneticisi kuruluş bunları yükleyebilir, güncelleyebilir veya kaldırabilir.",
     "tabs": {
       "installed": "Yüklü",
@@ -1772,6 +1790,7 @@
       "passwordHint": "Mevcut şifreyi korumak için boş bırakın",
       "secretSaved": "Kaydedildi. Korumak için boş bırakın.",
       "encryption": "Şifreleme",
+      "encryptionHint": "TLS, sunucunun STARTTLS sunmasını gerektirir; “Yok” seçeneğini yalnızca güvenilir bir ağdaki TLS desteklemeyen bir aktarıcı için seçin.",
       "tls": "TLS",
       "ssl": "SSL",
       "none": "Yok",
@@ -1957,7 +1976,7 @@
         "fullName": "Ad Soyad",
         "emailAddress": "E-posta Adresi",
         "password": "Şifre",
-        "minChars": "En az 8 karakter",
+        "minChars": "En az 12 karakter",
         "confirmPassword": "Şifre Onayı",
         "baseRole": "Temel Rol",
         "member": "Üye",
@@ -2126,7 +2145,31 @@
         "invitation_sent": "Kuruluş daveti gönderildi",
         "invitation_accepted": "Kuruluş daveti kabul edildi",
         "invitation_revoked": "Kuruluş daveti iptal edildi",
-        "user_roles_synced": "Kullanıcının özel rolleri değiştirildi"
+        "user_roles_synced": "Kullanıcının özel rolleri değiştirildi",
+        "warehouse_access_policy_changed": "Depo erişim politikası değiştirildi",
+        "plugin_uploaded": "Eklenti yüklendi",
+        "plugin_installed": "Eklenti kuruldu",
+        "plugin_updated": "Eklenti güncellendi",
+        "plugin_activated": "Eklenti etkinleştirildi",
+        "plugin_deactivated": "Eklenti devre dışı bırakıldı",
+        "plugin_deleted": "Eklenti silindi",
+        "auth_password_check_failed": "Kimlik doğrulanırken yanlış parola",
+        "user_password_changed": "Şifre değiştirildi",
+        "user_email_changed": "Oturum açma e-postası değiştirildi",
+        "update_started": "Güncelleme başlatıldı",
+        "update_finished": "Güncelleme tamamlandı",
+        "update_failed": "Güncelleme başarısız oldu",
+        "backup_created": "Yedek oluşturuldu",
+        "backup_restored": "Yedek geri yüklendi",
+        "backup_restore_failed": "Yedek geri yüklenemedi",
+        "backup_deleted": "Yedek silindi",
+        "webhook_created": "Webhook oluşturuldu",
+        "webhook_updated": "Webhook değiştirildi",
+        "webhook_deleted": "Webhook silindi",
+        "settings_shipping_changed": "Gönderim ayarları değiştirildi",
+        "settings_exchange_rates_changed": "Döviz kuru ayarları değiştirildi",
+        "serial_unreadable": "Seri numarası olmadan doğrulandı (okunamıyor)",
+        "serial_unreadable_undone": "Seri numarasız doğrulama geri alındı"
       },
       "subjects": {
         "Customer": "Müşteri",
@@ -2147,7 +2190,12 @@
         "User": "Kullanıcı",
         "Warehouse": "Depo",
         "OrganizationInvitation": "Kuruluş daveti",
-        "Organization": "Organizasyon"
+        "Plugin": "Eklenti",
+        "Webhook": "Webhook",
+        "ShippingSetting": "Gönderim ayarları",
+        "ExchangeRateSetting": "Döviz kuru ayarları",
+        "Organization": "Organizasyon",
+        "ScanSession": "Tarama oturumu"
       },
       "title": "Etkinlik Günlüğü",
       "searchPlaceholder": "Etkinlik açıklamalarında ara...",
@@ -2446,7 +2494,7 @@
         },
         "manage_plugins": {
           "label": "Eklentileri Yönet",
-          "description": "Eklentileri yükleyebilir, etkinleştirebilir ve silebilir"
+          "description": "Eklentileri devre dışı bırakabilir ve silebilir. Eklenti kodunu yüklemek, güncellemek, karşıya yüklemek veya etkinleştirmek ayrıca yönetici gerektirir"
         },
         "view_stock_audits": {
           "label": "Stok Sayımlarını Görüntüle",
@@ -2467,6 +2515,10 @@
         "approve_stock_transfers": {
           "label": "Stok Transferlerini Onayla",
           "description": "Sevk edilmeden önce onay gerektiren stok transferlerini onaylayabilir veya reddedebilir"
+        },
+        "verify_without_serial": {
+          "label": "Seri numarası olmadan doğrula",
+          "description": "Seri numarası okunamadığında tarama istasyonunda seri numarasıyla izlenen bir ürünün birimini doğrulayabilir"
         },
         "view_warehouses": {
           "label": "Depoları Görüntüle",
@@ -2785,7 +2837,7 @@
       "fullName": "Ad Soyad",
       "email": "E-posta Adresi",
       "password": "Şifre",
-      "passwordHint": "En az 8 karakter",
+      "passwordHint": "En az 12 karakter",
       "confirmPassword": "Şifre Onayı",
       "confirmPasswordHint": "Şifrenizi onaylayın",
       "accessNote": "Bu yönetici hesabı, Inventoros kurulumunuza tam erişime sahip olacaktır.",
@@ -2892,6 +2944,7 @@
       "inputLabel": "Barkod veya SKU Girin",
       "inputPlaceholder": "Barkod veya SKU girin...",
       "lookup": "Ara",
+      "useCode": "Kodu kullan",
       "lookingUp": "Ürün aranıyor...",
       "notFound": "Ürün bulunamadı",
       "notFoundDesc": "Bu barkod veya SKU ile ürün bulunamadı",
@@ -3658,6 +3711,7 @@
       "required": "Onay gerekli"
     },
     "requestedBy": "Talep eden: {name}",
+    "completesOnApproval": "Tarama istasyonu taşıması: onaylamak transferi kaydeder.",
     "decidedBy": {
       "approved": "Onaylayan: {name}",
       "rejected": "Reddeden: {name}"
@@ -4509,10 +4563,13 @@
       "cancelled": "İptal edildi.",
       "sessionCancelled": "Oturum iptal edildi. Hiçbir şey teslim edilmedi.",
       "abandon": "Vazgeç ve at",
+      "unreadable": "Okunamıyor",
       "abandonArmed": "Bu oturumu ve taranan {units} birimi atmak için Vazgeç ve at kodunu bir kez daha tarayın. Başka herhangi bir tarama oturumu korur.",
+      "heldPickHint": "Bu toplamayı atıp birimlerini serbest bırakmak için Vazgeç ve at kodunu tarayın.",
       "abandonKept": "Korundu.",
       "nothingToCancel": "İptal edilecek bir şey yok. Bu oturumu atmak için Vazgeç ve at'ı kullanın.",
       "nothingToAbandon": "Atılacak açık bir oturum yok.",
+      "nothingUnreadable": "Seri numarası olmadan doğrulanacak bir şey yok. Doğrulama bir seri numarası istedikten hemen sonra Okunamıyor seçeneğini kullanın.",
       "expected": "Beklenen",
       "scanned": "Taranan",
       "picked": "Toplanan",
@@ -4522,6 +4579,7 @@
       "counted": "Sayılan",
       "onHand": "Eldeki stok",
       "unassigned": "Konumu yok",
+      "otherWarehouses": "Diğer depolarda",
       "batches": "Partiler",
       "variants": "Varyantlar",
       "expires": "Son kullanma {date}",
@@ -4536,9 +4594,11 @@
       "short": "Eksik",
       "over": "Fazla",
       "extra": "Beklenmeyen",
+      "withoutSerial": "Seri numarası olmadan doğrulandı",
       "serial": "Seri numarası {serial} ({status})",
       "batch": "Parti {batch}",
       "notAllocated": "Bu siparişe atanmamış",
+      "otherShipment": "{shipment} gönderisine toplandı",
       "batchSurplus": "Kayıtlı miktardan fazla ({scanned} tarandı, {recorded} kayıtlı)",
       "documentChanged": "Bu belge kontrol başladıktan sonra değişti. Sonuç, belgenin güncel hâliyle karşılaştırılır.",
       "rescan": "Bu birimleri geri alın ve yeniden tarayın"
@@ -4610,6 +4670,7 @@
         "quantities": "Miktarlar",
         "adjust": "Düzeltmeler",
         "count": "Sayım",
+        "verify": "Doğrulama",
         "modes": "İş akışları"
       },
       "labels": {
@@ -4622,6 +4683,7 @@
         "ADD": "Stok ekle",
         "REMOVE": "Stok çıkar",
         "RECOUNT": "Sonraki ürünü sıfırdan yeniden say",
+        "UNREADABLE": "Okunamıyor: seri numarası olmadan doğrula",
         "QTY": "Miktar {qty}",
         "REASON": "Sebep: {reason}",
         "MODE": "{workflow}"

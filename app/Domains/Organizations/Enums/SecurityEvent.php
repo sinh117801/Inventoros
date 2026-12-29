@@ -19,6 +19,7 @@ enum SecurityEvent: string
     case LOGOUT = 'auth.logout';
     case LOGIN_FAILED = 'auth.failed';
     case LOCKOUT = 'auth.lockout';
+    case PASSWORD_CHECK_FAILED = 'auth.password_check_failed';
     case PASSWORD_RESET_REQUESTED = 'auth.password_reset_requested';
     case PASSWORD_RESET = 'auth.password_reset';
     case TWO_FACTOR_ENABLED = 'two_factor.enabled';
@@ -30,6 +31,8 @@ enum SecurityEvent: string
     case USER_CREATED = 'user.created';
     case USER_ROLE_CHANGED = 'user.role_changed';
     case USER_ROLES_SYNCED = 'user.roles_synced';
+    case PASSWORD_CHANGED = 'user.password_changed';
+    case EMAIL_CHANGED = 'user.email_changed';
     case ROLE_CREATED = 'role.created';
     case ROLE_UPDATED = 'role.updated';
     case ROLE_DELETED = 'role.deleted';
@@ -47,6 +50,25 @@ enum SecurityEvent: string
     case INVITATION_SENT = 'invitation.sent';
     case INVITATION_ACCEPTED = 'invitation.accepted';
     case INVITATION_REVOKED = 'invitation.revoked';
+    case WAREHOUSE_ACCESS_POLICY_CHANGED = 'warehouse.access_policy_changed';
+    case PLUGIN_UPLOADED = 'plugin.uploaded';
+    case PLUGIN_INSTALLED = 'plugin.installed';
+    case PLUGIN_UPDATED = 'plugin.updated';
+    case PLUGIN_ACTIVATED = 'plugin.activated';
+    case PLUGIN_DEACTIVATED = 'plugin.deactivated';
+    case PLUGIN_DELETED = 'plugin.deleted';
+    case UPDATE_STARTED = 'update.started';
+    case UPDATE_FINISHED = 'update.finished';
+    case UPDATE_FAILED = 'update.failed';
+    case BACKUP_CREATED = 'backup.created';
+    case BACKUP_RESTORED = 'backup.restored';
+    case BACKUP_RESTORE_FAILED = 'backup.restore_failed';
+    case BACKUP_DELETED = 'backup.deleted';
+    case WEBHOOK_CREATED = 'webhook.created';
+    case WEBHOOK_UPDATED = 'webhook.updated';
+    case WEBHOOK_DELETED = 'webhook.deleted';
+    case SHIPPING_SETTINGS_CHANGED = 'settings.shipping_changed';
+    case EXCHANGE_RATE_SETTINGS_CHANGED = 'settings.exchange_rates_changed';
 
     /**
      * Human-readable label for display.
@@ -58,6 +80,7 @@ enum SecurityEvent: string
             self::LOGOUT => 'Signed out',
             self::LOGIN_FAILED => 'Failed sign-in',
             self::LOCKOUT => 'Sign-in locked out',
+            self::PASSWORD_CHECK_FAILED => 'Wrong password when confirming identity',
             self::PASSWORD_RESET_REQUESTED => 'Password reset requested',
             self::PASSWORD_RESET => 'Password reset completed',
             self::TWO_FACTOR_ENABLED => 'Two-factor enabled',
@@ -69,6 +92,8 @@ enum SecurityEvent: string
             self::USER_CREATED => 'User created',
             self::USER_ROLE_CHANGED => 'User role changed',
             self::USER_ROLES_SYNCED => 'User custom roles changed',
+            self::PASSWORD_CHANGED => 'Password changed',
+            self::EMAIL_CHANGED => 'Sign-in email changed',
             self::ROLE_CREATED => 'Role created',
             self::ROLE_UPDATED => 'Role updated',
             self::ROLE_DELETED => 'Role deleted',
@@ -86,6 +111,25 @@ enum SecurityEvent: string
             self::INVITATION_SENT => 'Organization invitation sent',
             self::INVITATION_ACCEPTED => 'Organization invitation accepted',
             self::INVITATION_REVOKED => 'Organization invitation revoked',
+            self::WAREHOUSE_ACCESS_POLICY_CHANGED => 'Warehouse access policy changed',
+            self::PLUGIN_UPLOADED => 'Plugin uploaded',
+            self::PLUGIN_INSTALLED => 'Plugin installed',
+            self::PLUGIN_UPDATED => 'Plugin updated',
+            self::PLUGIN_ACTIVATED => 'Plugin activated',
+            self::PLUGIN_DEACTIVATED => 'Plugin deactivated',
+            self::PLUGIN_DELETED => 'Plugin deleted',
+            self::UPDATE_STARTED => 'Update started',
+            self::UPDATE_FINISHED => 'Update finished',
+            self::UPDATE_FAILED => 'Update failed',
+            self::BACKUP_CREATED => 'Backup created',
+            self::BACKUP_RESTORED => 'Backup restored',
+            self::BACKUP_RESTORE_FAILED => 'Backup restore failed',
+            self::BACKUP_DELETED => 'Backup deleted',
+            self::WEBHOOK_CREATED => 'Webhook created',
+            self::WEBHOOK_UPDATED => 'Webhook changed',
+            self::WEBHOOK_DELETED => 'Webhook deleted',
+            self::SHIPPING_SETTINGS_CHANGED => 'Shipping settings changed',
+            self::EXCHANGE_RATE_SETTINGS_CHANGED => 'Exchange rate settings changed',
         };
     }
 

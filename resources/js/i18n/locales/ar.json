@@ -685,6 +685,10 @@
       "leaveEmptyToDisable": "اتركه فارغاً للتعطيل",
       "inventoryTracking": "تتبع المخزون",
       "inventoryTrackingHint": "اختر طريقة تتبع الوحدات الفردية لهذا المنتج.",
+      "verifySerialScan": "مسح الرقم التسلسلي عند التحقّق",
+      "verifySerialScanRequired": "مطلوب (افتراضي)",
+      "verifySerialScanOptional": "اختياري",
+      "verifySerialScanHint": "مطلوب: يطلب التحقّق في محطة المسح الرقم التسلسلي لكل وحدة. اختياري: يُقبل باركود المنتج نفسه أيضًا.",
       "createCategoryFailed": "تعذّر إنشاء الفئة. يرجى المحاولة مرة أخرى.",
       "createLocationFailed": "تعذّر إنشاء الموقع. يرجى المحاولة مرة أخرى."
     },
@@ -849,6 +853,19 @@
     "index": {
       "description": "طلبات العملاء من جميع القنوات."
     }
+  },
+  "orderPlanning": {
+    "title": "خطة تجهيز الطلب",
+    "hint": "تقارن المستودعات التي يمكنك الوصول إليها. هذه لقطة فقط: لا تحجز المخزون، وقد يتغير المخزون قبل حفظ الطلب.",
+    "check": "مقارنة المستودعات",
+    "failed": "تعذر تحميل الخطة. حاول مجدداً.",
+    "empty": "لا توجد مستودعات نشطة متاحة.",
+    "ready": "جميع الأصناف متوفرة",
+    "shortfall": "ينقص {count} وحدة | ينقص {count} وحدات",
+    "use": "استخدام المستودع",
+    "line": "متاح {available} من {requested}؛ قادم {incoming}",
+    "transfer": "نقل {count} × {sku} من {warehouse}",
+    "inKit": "(ضمن الطقم {kits})"
   },
   "purchaseOrders": {
     "title": "أوامر الشراء",
@@ -1659,6 +1676,7 @@
     "getStarted": "ابدأ برفع أول إضافة لك أعلاه.",
     "uploadsDisabled": "رفع ملفات ZIP معطّل على هذه النسخة. لا يزال بالإمكان تثبيت الإضافات الموقّعة من المتجر.",
     "browseMarketplace": "تصفح المتجر",
+    "adminRequired": "يتطلب رفع الإضافات وتثبيتها وتحديثها وتفعيلها مسؤولًا. يمكنك إلغاء تفعيل الإضافات وحذفها.",
     "managedElsewhere": "الإضافات مشتركة بين جميع المؤسسات في هذا التثبيت، لذا لا يمكن تثبيتها أو تحديثها أو إزالتها إلا من مؤسسة مسؤول الإضافات.",
     "tabs": {
       "installed": "المثبتة",
@@ -1772,6 +1790,7 @@
       "passwordHint": "اتركه فارغاً للاحتفاظ بكلمة المرور الحالية",
       "secretSaved": "تم الحفظ. اتركه فارغاً للإبقاء عليه.",
       "encryption": "التشفير",
+      "encryptionHint": "يتطلب TLS أن يعرض الخادم STARTTLS؛ اختر «بدون» فقط لمُرحِّل على شبكة موثوقة لا يدعم TLS.",
       "tls": "TLS",
       "ssl": "SSL",
       "none": "بدون",
@@ -1957,7 +1976,7 @@
         "fullName": "الاسم الكامل",
         "emailAddress": "عنوان البريد الإلكتروني",
         "password": "كلمة المرور",
-        "minChars": "8 أحرف كحد أدنى",
+        "minChars": "12 حرفًا كحد أدنى",
         "confirmPassword": "تأكيد كلمة المرور",
         "baseRole": "الدور الأساسي",
         "member": "عضو",
@@ -2126,7 +2145,31 @@
         "invitation_sent": "تم إرسال دعوة للانضمام إلى المؤسسة",
         "invitation_accepted": "تم قبول دعوة الانضمام إلى المؤسسة",
         "invitation_revoked": "تم إلغاء دعوة الانضمام إلى المؤسسة",
-        "user_roles_synced": "تغيرت الأدوار المخصصة للمستخدم"
+        "user_roles_synced": "تغيرت الأدوار المخصصة للمستخدم",
+        "warehouse_access_policy_changed": "تغيرت سياسة الوصول إلى المستودعات",
+        "plugin_uploaded": "تم رفع إضافة",
+        "plugin_installed": "تم تثبيت إضافة",
+        "plugin_updated": "تم تحديث إضافة",
+        "plugin_activated": "تم تفعيل إضافة",
+        "plugin_deactivated": "تم تعطيل إضافة",
+        "plugin_deleted": "تم حذف إضافة",
+        "auth_password_check_failed": "كلمة مرور خاطئة عند تأكيد الهوية",
+        "user_password_changed": "تم تغيير كلمة المرور",
+        "user_email_changed": "تم تغيير البريد الإلكتروني لتسجيل الدخول",
+        "update_started": "بدأ التحديث",
+        "update_finished": "اكتمل التحديث",
+        "update_failed": "فشل التحديث",
+        "backup_created": "تم إنشاء نسخة احتياطية",
+        "backup_restored": "تمت استعادة نسخة احتياطية",
+        "backup_restore_failed": "فشلت استعادة النسخة الاحتياطية",
+        "backup_deleted": "تم حذف نسخة احتياطية",
+        "webhook_created": "تم إنشاء Webhook",
+        "webhook_updated": "تم تغيير Webhook",
+        "webhook_deleted": "تم حذف Webhook",
+        "settings_shipping_changed": "تم تغيير إعدادات الشحن",
+        "settings_exchange_rates_changed": "تم تغيير إعدادات أسعار الصرف",
+        "serial_unreadable": "تم التحقّق دون رقم تسلسلي (غير مقروء)",
+        "serial_unreadable_undone": "تم التراجع عن تحقّق دون رقم تسلسلي"
       },
       "subjects": {
         "Customer": "عميل",
@@ -2147,7 +2190,12 @@
         "User": "مستخدم",
         "Warehouse": "مستودع",
         "OrganizationInvitation": "دعوة للانضمام إلى مؤسسة",
-        "Organization": "المؤسسة"
+        "Plugin": "إضافة",
+        "Webhook": "Webhook",
+        "ShippingSetting": "إعدادات الشحن",
+        "ExchangeRateSetting": "إعدادات أسعار الصرف",
+        "Organization": "المؤسسة",
+        "ScanSession": "جلسة مسح"
       },
       "title": "سجل النشاط",
       "searchPlaceholder": "البحث في أوصاف النشاط...",
@@ -2446,7 +2494,7 @@
         },
         "manage_plugins": {
           "label": "إدارة الإضافات",
-          "description": "يمكنه تثبيت الإضافات وتفعيلها وحذفها"
+          "description": "يمكنه إلغاء تفعيل الإضافات وحذفها. يتطلب تثبيت شيفرة الإضافات أو تحديثها أو رفعها أو تفعيلها أيضًا مسؤولًا"
         },
         "view_stock_audits": {
           "label": "عرض عمليات جرد المخزون",
@@ -2467,6 +2515,10 @@
         "approve_stock_transfers": {
           "label": "اعتماد تحويلات المخزون",
           "description": "يمكنه الموافقة على تحويلات المخزون التي تتطلب موافقة قبل شحنها أو رفضها"
+        },
+        "verify_without_serial": {
+          "label": "التحقّق دون رقم تسلسلي",
+          "description": "يمكنه التحقّق من وحدة منتج يُتتبَّع برقم تسلسلي في محطة المسح عندما يتعذّر قراءة رقمها التسلسلي"
         },
         "view_warehouses": {
           "label": "عرض المستودعات",
@@ -2785,7 +2837,7 @@
       "fullName": "الاسم الكامل",
       "email": "عنوان البريد الإلكتروني",
       "password": "كلمة المرور",
-      "passwordHint": "8 أحرف على الأقل",
+      "passwordHint": "12 حرفًا على الأقل",
       "confirmPassword": "تأكيد كلمة المرور",
       "confirmPasswordHint": "أكّد كلمة المرور",
       "accessNote": "سيكون لحساب المسؤول هذا صلاحية وصول كاملة إلى تثبيت Inventoros الخاص بك.",
@@ -2892,6 +2944,7 @@
       "inputLabel": "أدخل الباركود أو SKU",
       "inputPlaceholder": "أدخل الباركود أو SKU...",
       "lookup": "بحث",
+      "useCode": "استخدام الرمز",
       "lookingUp": "جارٍ البحث عن المنتج...",
       "notFound": "لم يتم العثور على المنتج",
       "notFoundDesc": "لم يتم العثور على منتج بهذا الباركود أو SKU",
@@ -3658,6 +3711,7 @@
       "required": "الموافقة مطلوبة"
     },
     "requestedBy": "طلبه {name}",
+    "completesOnApproval": "تحريك من محطة المسح: الموافقة عليه تقيّده في المخزون.",
     "decidedBy": {
       "approved": "وافق عليه {name}",
       "rejected": "رفضه {name}"
@@ -4509,10 +4563,13 @@
       "cancelled": "تم الإلغاء.",
       "sessionCancelled": "تم إلغاء الجلسة. لم يُسلَّم أي شيء.",
       "abandon": "تجاهل",
+      "unreadable": "غير مقروء",
       "abandonArmed": "امسح «تجاهل» مرة أخرى لتجاهل هذه الجلسة ووحداتها الممسوحة وعددها {units}. أي مسح آخر يُبقيها.",
+      "heldPickHint": "امسح «تجاهل» لتجاهل عملية التجهيز هذه وتحرير وحداتها.",
       "abandonKept": "تم الإبقاء.",
       "nothingToCancel": "لا شيء لإلغائه. لتجاهل هذه الجلسة، استخدم «تجاهل».",
       "nothingToAbandon": "لا توجد جلسة مفتوحة لتجاهلها.",
+      "nothingUnreadable": "لا يوجد ما يُتحقَّق منه دون رقمه التسلسلي. استخدم «غير مقروء» مباشرةً بعد أن يطلب التحقّق رقمًا تسلسليًا.",
       "expected": "المتوقَّع",
       "scanned": "الممسوح",
       "picked": "المنتقى",
@@ -4522,6 +4579,7 @@
       "counted": "المعدود",
       "onHand": "المتوفر",
       "unassigned": "دون موقع",
+      "otherWarehouses": "في مستودعات أخرى",
       "batches": "الدُفعات",
       "variants": "المتغيرات",
       "expires": "تنتهي الصلاحية في {date}",
@@ -4536,9 +4594,11 @@
       "short": "نقص",
       "over": "زيادة",
       "extra": "غير متوقَّع",
+      "withoutSerial": "تم التحقّق دون رقم تسلسلي",
       "serial": "الرقم التسلسلي {serial} ({status})",
       "batch": "الدُفعة {batch}",
       "notAllocated": "غير مخصص لهذا الطلب",
+      "otherShipment": "تم انتقاؤه في {shipment}",
       "batchSurplus": "أكثر من المسجَّل (الممسوح {scanned}، المسجَّل {recorded})",
       "documentChanged": "تغيّر هذا المستند بعد بدء التحقق. تُقارَن النتيجة بنسخته الحالية.",
       "rescan": "تراجع وأعد مسح هذه الوحدات"
@@ -4610,6 +4670,7 @@
         "quantities": "كميات",
         "adjust": "تسويات",
         "count": "عدّ",
+        "verify": "التحقّق",
         "modes": "مسارات العمل"
       },
       "labels": {
@@ -4622,6 +4683,7 @@
         "ADD": "إضافة مخزون",
         "REMOVE": "سحب مخزون",
         "RECOUNT": "إعادة عدّ العنصر التالي من الصفر",
+        "UNREADABLE": "غير مقروء: تحقّق دون الرقم التسلسلي",
         "QTY": "الكمية {qty}",
         "REASON": "السبب: {reason}",
         "MODE": "{workflow}"

@@ -2,7 +2,7 @@ Inventoros publishes a production Docker image to the GitHub Container Registry 
 
 ```
 ghcr.io/inventoros/inventoros:latest   # newest release
-ghcr.io/inventoros/inventoros:3.1.3    # an exact release
+ghcr.io/inventoros/inventoros:3.2.1    # an exact release
 ghcr.io/inventoros/inventoros:2.3      # newest patch of a minor line
 ghcr.io/inventoros/inventoros:2        # newest release of a major line
 ```
@@ -27,7 +27,7 @@ The repository contains a ready-to-use `docker-compose.prod.yml` that runs four 
 
 ```bash
 mkdir inventoros && cd inventoros
-curl -fsSLO https://raw.githubusercontent.com/Inventoros/Inventoros/v3.1.3/docker-compose.prod.yml
+curl -fsSLO https://raw.githubusercontent.com/Inventoros/Inventoros/v3.2.1/docker-compose.prod.yml
 ```
 
 2. Create a `.env` file next to it, pinning the same release:
@@ -38,7 +38,7 @@ APP_KEY=base64:$(openssl rand -base64 32)
 APP_URL=https://inventory.example.com
 DB_PASSWORD=$(openssl rand -hex 24)
 INVENTOROS_SETUP_TOKEN=$(openssl rand -hex 24)
-INVENTOROS_IMAGE=ghcr.io/inventoros/inventoros:3.1.3
+INVENTOROS_IMAGE=ghcr.io/inventoros/inventoros:3.2.1
 EOF
 ```
 
@@ -75,7 +75,7 @@ If you previously ran the compose file without plugin volumes, copy `/app/plugin
 
 ## Configuration
 
-Every Laravel setting can be passed to the containers as an environment variable. With `docker-compose.prod.yml`, the `.env` next to the compose file only fills in the variables the compose file names: `APP_NAME`, `APP_KEY`, `APP_URL`, `APP_PORT`, `LOG_LEVEL`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `SESSION_SECURE_COOKIE`, `TRUSTED_PROXIES`, `SERVER_NAME`, `INVENTOROS_IMAGE` and the `MAIL_` settings. To pass anything else (for example `INVENTOROS_MARKETPLACE_PUBLIC_KEY`), add it to the shared `environment` block in the compose file.
+Every Laravel setting can be passed to the containers as an environment variable. With `docker-compose.prod.yml`, the `.env` next to the compose file only fills in the variables the compose file names: `APP_NAME`, `APP_KEY`, `APP_URL`, `APP_PORT`, `LOG_LEVEL`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `SESSION_ENCRYPT`, `SESSION_SECURE_COOKIE`, `TRUSTED_PROXIES`, `SERVER_NAME`, `INVENTOROS_IMAGE` and the `MAIL_` settings. To pass anything else (for example `INVENTOROS_MARKETPLACE_PUBLIC_KEY`), add it to the shared `environment` block in the compose file.
 
 Mail is logged rather than sent until you set `MAIL_MAILER` (for example `smtp`) with `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` and `MAIL_FROM_ADDRESS` in `.env`.
 
@@ -92,6 +92,8 @@ The settings specific to the image:
 | `TRUSTED_PROXIES` | `private_ranges` | Reverse proxies whose `X-Forwarded-*` headers are believed (see [Behind a reverse proxy](#behind-a-reverse-proxy)) |
 | `DB_WAIT_SECONDS` | `60` | How long to wait for the database port before starting |
 | `INVENTOROS_IMAGE` | `ghcr.io/inventoros/inventoros:latest` | Image the compose file runs; set an exact tag to pin a release (compose file only) |
+| `PASSWORD_CHECK_BREACHED` | `true` | Check new passwords against a list of breached passwords online (only the first five characters of the password's SHA-1 hash are sent). Set `false` on a server without internet access. Not named in the compose file: add it to the shared `environment` block |
+| `SESSION_ENCRYPT` | `true` | Encrypt session data with `APP_KEY` before it is stored. Sessions briefly hold two-factor setup secrets and newly created API tokens and webhook secrets, so leave it on. `false` in the `.env` next to the compose file turns it off |
 | `SESSION_SECURE_COOKIE` | follows the request | Unset, the session cookie is marked Secure exactly when the request arrived over HTTPS (directly or through a trusted proxy). Set `true` to force it once the site is HTTPS-only |
 
 To use MySQL instead of PostgreSQL, replace the `db` service with a `mysql:8.0` container (with `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` and a health check, because the Inventoros containers wait for `db` to be healthy) and set `DB_CONNECTION: mysql` and `DB_PORT: "3306"` in the shared environment block.
@@ -121,7 +123,7 @@ The usual setup runs nginx, Traefik, Caddy or a cloud load balancer in front of 
 2. The proxy sends the standard forwarding headers: `Host`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port`.
 3. Inventoros trusts the proxy, so it believes those headers. `TRUSTED_PROXIES` defaults to `private_ranges`, which covers a proxy running on the Docker host or in another container. For a proxy elsewhere, set its address: `TRUSTED_PROXIES=203.0.213.20`, or a comma-separated list of addresses and CIDR ranges.
 
-`private_ranges` also trusts every other machine on a private network. If people reach Inventoros directly on your LAN (no proxy in front), any of them could send their own `X-Forwarded-For` header and appear to come from another address, which weakens per-address rate limits and the IP addresses recorded in the activity log. In that case, or once you know your proxy's address, set `TRUSTED_PROXIES` to exactly that address (for example the Docker bridge gateway, `172.17.0.1`), or leave it empty to trust no proxy at all.
+`private_ranges` also trusts every other machine on a private network. If people reach Inventoros directly on your LAN (no proxy in front), any of them could send their own `X-Forwarded-For` header and appear to come from another address, which weakens per-address rate limits and the IP addresses recorded in the activity log. Sign-in also allows at most 20 wrong passwords per account per hour whatever the address (web and API together), so a changed address does not buy unlimited password guesses (a browser that has signed in to the account since 3.1.5 is not held by that limit, a password reset clears it, and `docker compose -f docker-compose.prod.yml exec app php artisan inventoros:unlock-sign-in user@example.com` clears it by hand), but it still gets around the per-address limit and hides the real address in the log. In that case, or once you know your proxy's address, set `TRUSTED_PROXIES` to exactly that address (for example the Docker bridge gateway, `172.17.0.1`), or leave it empty to trust no proxy at all.
 
 The image keeps the application code owned by `root`; the app user can write only to `storage/`, `bootstrap/cache/`, `public/`, `plugins/` and `.env`. Upgrade by pulling a new image, never with the in-app updater.
 
@@ -182,7 +184,7 @@ docker compose -f docker-compose.prod.yml pull
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-With a pinned release, change `INVENTOROS_IMAGE` in `.env` to the new version (for example `ghcr.io/inventoros/inventoros:3.1.3`) before pulling. Back up first: see [Updates & Backups](updates). Do not use the in-app updater inside a container: it replaces files in the running container, and those changes are lost when the container is recreated.
+With a pinned release, change `INVENTOROS_IMAGE` in `.env` to the new version (for example `ghcr.io/inventoros/inventoros:3.2.1`) before pulling. Back up first: see [Updates & Backups](updates). Do not use the in-app updater inside a container: it replaces files in the running container, and those changes are lost when the container is recreated.
 
 ## Building the image yourself
 

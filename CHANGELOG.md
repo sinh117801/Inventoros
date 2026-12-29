@@ -6,6 +6,89 @@ Full release notes, with the pull request behind each change, are on [GitHub Rel
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-29
+
+No migrations, permissions or settings. The product CSV gains two columns, and approval answers on REST, GraphQL and MCP gain `transfer_status`. Read [UPGRADE.md](UPGRADE.md) before updating.
+
+### Added
+
+- **Tracking type and Serial scan at Verify in the product CSV.** Product exports and the import template gain `tracking_type` (`none`, `batch`, `serial`; `lot` reads as `batch`) and `verify_serial_scan` (`required`, `optional`), so an exported file imports back unchanged. A missing column or blank cell keeps the product's value; any other value fails the row. The tracking type cannot change on a product that has stock (its own or its variants') or serial or batch records, nor switch to serial or batch in a row that also books stock; such a row fails and the product is not changed. The columns come before **Inventoros Text Encoding**, after the existing ones.
+
+### Changed
+
+- **The API and MCP say when approving booked a move.** Approving a scan station move through REST now answers `Request approved and completed`, and the MCP tool says the transfer is booked and its stock has moved, as the web page already did. Approval items on REST, GraphQL and MCP gain `transfer_status`, the transfer's own status, so a client can see the transfer was completed without reading the message.
+- **Undoing an Unreadable scan is logged.** Undoing a unit verified without its serial writes a `serial_unreadable_undone` activity entry naming who undid it, the scan, the `serial_unreadable` entry it reverses and who made the override. The original entry is not changed.
+
+## [3.2.0] - 2026-12-28
+
+Five migrations: two on stock transfers (the approval flag and its backfill for moves already waiting), one adding a product setting, one adding a refusal code to scans, and one granting the new permission to the built-in Administrator and Manager roles. New permission: `verify_without_serial`. New product setting: `verify_serial_scan`. New REST endpoint: `POST /api/v1/orders/fulfillment-plan`; new MCP tool: `plan_order_fulfillment`. No new environment settings. Read [UPGRADE.md](UPGRADE.md) before updating.
+
+### Security
+
+- **Dependencies.** egulias/email-validator 4.0.7, league/commonmark 2.12.0, masterminds/html5 2.15.1 and nette/utils 4.1.7, for advisories published on 2026-12-28 (SMTP command injection and slow validation in email address checks, unlimited fetching in Markdown embeds, slow parsing of deeply nested HTML, and slow text-to-ASCII conversion).
+
+### Added
+
+- **Choose the warehouse on a new order.** The new order form has a Warehouse field listing the active warehouses you can access. It starts on the warehouse you are working in, then the default warehouse, then the first one listed, and never on one you have no access to.
+- **Compare warehouses for a new order.** Once a new order has lines, **Compare warehouses** shows which of the warehouses you can access can fill every line from its own bins, what is short, what is already in transit, and which bin transfers from your other warehouses would cover the rest. **Use warehouse** sets the order's warehouse, and users with `transfer_stock` can open a suggested transfer already filled in. Kit lines count as their components. The comparison reserves and moves nothing. It needs both `create_orders` and `view_products`, and is also available as `POST /api/v1/orders/fulfillment-plan` and the MCP tool `plan_order_fulfillment`.
+- **Prefilled stock transfers.** The new stock transfer form accepts `from_location_id`, `to_location_id`, `product_id`, `product_variant_id` and `quantity` in its address and opens filled in, showing the source's stock straight away. The source must be a location you can send from.
+
+### Changed
+
+- **The Linux installer backs up before it upgrades.** `install.sh` now downloads the new image first, stops the app, and saves the database, `.env` and Compose files to `backups/` in the installation directory. If the download or the backup fails, nothing is upgraded and the old release keeps running. `--no-backup` skips it. The guide has the [steps to restore one](docs/site/sections/installation-linux.md#restoring-the-backup).
+- **Scan station moves are booked when approved.** Approving a move held for approval at the scan station now completes its transfer, as the approver, instead of leaving the goods booked in the source bin until someone completes it on the transfer screen. If the transfer cannot be completed (no access to the source warehouse, or the source bin no longer holds the stock), the approval is refused with the reason and the move keeps waiting, so it can be rejected instead; the REST API answers `422` `invalid_state`, and MCP and GraphQL return the reason as an error. The approver needs `approve_stock_transfers`, not `transfer_stock`. Transfers created on the transfer screen are approved as before. On the Pending approvals page such a move says "Scan station move: approving it books the transfer.", and approving it confirms "Request approved and completed."; approval items in the REST API, GraphQL and MCP carry `complete_on_approval` to tell them apart. Two migrations: one adds `complete_on_approval` to stock transfers, the other sets it on station moves already waiting for approval, so moves held before the update are booked when approved too. Reject any of those whose stock was already corrected another way, as [UPGRADE.md](UPGRADE.md) explains.
+- **Verifying a shipment checks serials against that shipment.** At the scan station, a serial scanned while verifying a shipment is flagged when a station pick put it into another shipment of the same order that is not cancelled, and the message and result name that shipment. A serial scanned for a shipment created outside the station passes unless a station pick put it into another shipment of the order, because core does not record which serials left in such a shipment.
+- **Verify asks for the serial of serial-tracked products.** At the scan station, scanning the plain barcode of a serial-tracked product that is on the order or shipment being verified is refused with "Scan the serial number of ...", as pick already does. A new product setting, "Serial scan at Verify", can be set to Optional to accept the product's own barcode as before. Variant lines and products that are not on the document are verified by barcode as before. The serial must be one the order holds, so on orders picked outside the station, which keep the serials assigned when the order was created, set the product to Optional or pick at the station (see [UPGRADE.md](UPGRADE.md)). The setting is `verify_serial_scan` (`required`, `optional` or null for required) on the product in the REST API, GraphQL and the MCP product tools. A refused scan now carries `refusal_code` (`serial_required` here) in the station's JSON. Two migrations add `verify_serial_scan` to products and `refusal_code` to scans.
+- **Verify a unit whose serial cannot be read.** After Verify asks for a serial, a user with the new `verify_without_serial` permission can press **Unreadable** or scan `CMD:UNREADABLE` to verify that unit at product level, without its serial, one unit at a time. Each one is written to the activity log (`serial_unreadable`) with the session, product and user. The summary on **Done** lists, per line, how many units were verified without their serial. Others who send `serial_unreadable` are refused with "You may not verify without the serial." A migration grants the permission to the built-in Administrator and Manager roles; custom roles need it added. Print the command barcode sheet again to get `CMD:UNREADABLE`.
+
+## [3.1.5] - 2026-12-28
+
+Two migrations: a table that records the highest version of each plugin installed, and an index on orders by customer where the database has none. No new permissions. New settings: `PASSWORD_CHECK_BREACHED`, `API_LOGIN_TOKEN_DAYS` and `INVENTOROS_PLUGIN_ALLOW_DOWNGRADE`; `SESSION_ENCRYPT` now defaults to on. New command: `inventoros:unlock-sign-in`. Read [UPGRADE.md](UPGRADE.md) before updating.
+
+### Security
+
+- **Warehouse access policy.** Only administrators and users with `access_all_warehouses` can change "restrict users to assigned warehouses". Before, a warehouse-restricted user with `manage_warehouse_users` could turn it off and give every unassigned account access to every warehouse.
+- **Emailed invoices.** An invoice emailed from the web or the API shows payments only when the sender can see payments, and never includes internal payment references. An invoice sent by someone without `view_payments` therefore shows no amount paid or balance due. Plugin invoice renderers receive the same decision.
+- **Plugin code needs an administrator.** Uploading, installing or updating from the marketplace, and activating a plugin now need an administrator of the plugin administrator organization as well as `manage_plugins`.
+- **Plugin downgrades.** A signed plugin upload older than a version installed before (recorded from this release on) is refused. Set `INVENTOROS_PLUGIN_ALLOW_DOWNGRADE=true` to allow it.
+- **Password re-checks are limited.** Confirming your password, changing your password or sign-in email, creating an API token, turning two-factor sign-in on or off, deleting your account and resetting stock allow 5 wrong passwords per 15 minutes, and each wrong password is recorded in the security log.
+- **Sign-in is limited per account** as well as per address: 20 wrong passwords for one email within an hour, from anywhere, block that email for the rest of the hour. A browser that has signed in to the account since this update is not held. A password reset or `php artisan inventoros:unlock-sign-in <email>` clears the limit.
+- **Password policy.** New passwords need 12 characters and must not appear in a known breach (checked with api.pwnedpasswords.com, skipped after 5 seconds if it cannot be reached; `PASSWORD_CHECK_BREACHED=false` turns the check off). Stored passwords keep working.
+- **API tokens expire.** Tokens from `POST /api/v1/login` expire after 30 days (`API_LOGIN_TOKEN_DAYS`). Tokens from `POST /api/v1/tokens` default to 90 days and never outlive the token that created them. Existing tokens are unchanged.
+- **Organization SMTP.** Mail for organizations other than the administrator organization connects to the address its host check approved, so a host name that changes its answer between the check and the connection cannot reach an internal address. The certificate is still checked against the configured name.
+- **TLS for SMTP.** Encryption "TLS" now requires the server to offer STARTTLS, and SendGrid always requires TLS. "Send test email" says when a relay does not offer TLS.
+- **Sessions are encrypted by default**, including on Docker. Where encryption was off, everyone is signed out once.
+- **Security log.** Records who uploaded, installed, updated, activated, deactivated or deleted a plugin; started, finished or failed an update; created, deleted or restored a backup; created, changed or deleted a webhook (host only, never the secret or any part of the path); and changed shipping or exchange-rate settings (which settings, never their values). Password and sign-in email changes are recorded with who made them, and the account is told by email (an email change also at the old address).
+
+### Fixed
+
+- **Dashboard and reports on MariaDB 11.8.6** (the Debian 13 package) no longer fail with "isn't in GROUP BY" when adding up stock value.
+- **Ticked checkboxes** that have a background colour class now show their fill.
+- **Order emails** show totals in the order's currency, with that currency's decimal places, instead of a dollar sign.
+- **Barcode labels** print one label per page without the toolbar and show the product name. A barcode type the code cannot be printed as gives a clear message.
+- **Product form** has a Scan button on the barcode field.
+- **Camera scanning** uses the browser's barcode reader on the whole frame when the browser has one, and the existing decoder on a larger area otherwise. Closing the scanner while the camera starts now turns the camera off, and no scan is reported after it closes.
+- **Purchase order receipts and reorders** are dated on the organization's day instead of the server's.
+- **SMTP hosts given as a bare IPv6 address** now connect.
+- Fewer repeated role queries per page, and an index on orders by customer where the database had none (PostgreSQL and SQLite).
+
+## [3.1.4] - 2026-12-27
+
+No migrations, no new permissions and no new settings.
+
+### Changed
+
+- **Documents with no warehouse at the scan station.** A warehouse-restricted user can no longer open a pick or verify session on an order or shipment that has no warehouse, and scanning one answers like an unknown code. This matches core's pick lists and shipment API. Installs where orders often have no warehouse should assign one, or give pickers access to all warehouses.
+- **Open sessions follow access changes.** Every use of an open scan station session on an order, shipment or stock audit checks access again: if the user loses access to its warehouse or audit, or the workflow's permission, the session can no longer be shown, scanned into or finished (403). It can still be cancelled from the tab that has it open, or by an admin from History.
+
+### Fixed
+
+- **Pick holds.** A pick is refused when it opens, and on every scan, if the order is on backorder or holds preorder items before their release date. Before, the picker found out only at Done, after the units were off the shelf. Scanning such an order while you already have a pick open on it returns that session, says why it is held and how to abandon it.
+- **Serial and lot lines added after a pick opened.** A serial- or batch-tracked line with no line in the session (for example, its pending shipment was cancelled after the pick opened) now takes the scanned serial or lot instead of asking for it forever.
+- **Stock audits at the station.** The station applies core's stock audit access rule, so a restricted user can count a whole-warehouse audit of their own warehouse.
+- **Identify.** Stock in bins the user cannot see is shown as "In other warehouses" instead of "Unassigned", and a scanned variant shows its own bins and stock.
+- **Scan history cleanup.** `scan:prune-history` keeps a finished pick whose order is still pending or processing and whose shipment has not been cancelled, so its serials stay protected and old station shipments are no longer treated as shipped elsewhere.
+
 ## [3.1.3] - 2026-12-26
 
 No migrations, no new permissions and no new settings. One new command barcode, `CMD:ABANDON`.
@@ -676,7 +759,10 @@ Before upgrading: take a database backup you have checked, run `php artisan opti
 
 Releases 1.0.0 to 1.0.8 are described on [GitHub Releases](https://github.com/Inventoros/Inventoros/releases?q=v1.0).
 
-[Unreleased]: https://github.com/Inventoros/Inventoros/compare/v3.1.3...HEAD
+[Unreleased]: https://github.com/Inventoros/Inventoros/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/Inventoros/Inventoros/compare/v3.1.5...v3.2.0
+[3.1.5]: https://github.com/Inventoros/Inventoros/compare/v3.1.4...v3.1.5
+[3.1.4]: https://github.com/Inventoros/Inventoros/compare/v3.1.3...v3.1.4
 [3.1.3]: https://github.com/Inventoros/Inventoros/compare/v3.1.2...v3.1.3
 [3.1.2]: https://github.com/Inventoros/Inventoros/compare/v3.1.1...v3.1.2
 [3.1.1]: https://github.com/Inventoros/Inventoros/compare/v3.1.0...v3.1.1

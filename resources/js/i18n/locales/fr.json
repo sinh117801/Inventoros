@@ -685,6 +685,10 @@
       "leaveEmptyToDisable": "Laissez vide pour désactiver",
       "inventoryTracking": "Suivi de l'inventaire",
       "inventoryTrackingHint": "Choisissez comment suivre les unités individuelles de ce produit.",
+      "verifySerialScan": "Scan du numéro de série à la vérification",
+      "verifySerialScanRequired": "Obligatoire (par défaut)",
+      "verifySerialScanOptional": "Facultatif",
+      "verifySerialScanHint": "Obligatoire : la vérification au poste de scan demande le numéro de série de chaque unité. Facultatif : le code-barres du produit est aussi accepté.",
       "createCategoryFailed": "Échec de la création de la catégorie. Veuillez réessayer.",
       "createLocationFailed": "Échec de la création de l'emplacement. Veuillez réessayer."
     },
@@ -849,6 +853,19 @@
     "index": {
       "description": "Commandes clients de tous les canaux."
     }
+  },
+  "orderPlanning": {
+    "title": "Plan de préparation",
+    "hint": "Compare les entrepôts auxquels vous avez accès. Ce n’est qu’un instantané : aucun stock n’est réservé, et le stock peut changer avant l’enregistrement de la commande.",
+    "check": "Comparer les entrepôts",
+    "failed": "Impossible de charger le plan. Réessayez.",
+    "empty": "Aucun entrepôt actif accessible.",
+    "ready": "Tous les articles sont disponibles",
+    "shortfall": "Il manque {count} unité | Il manque {count} unités",
+    "use": "Utiliser cet entrepôt",
+    "line": "{available} sur {requested} disponibles ; {incoming} en transit",
+    "transfer": "Transférer {count} × {sku} depuis {warehouse}",
+    "inKit": "(dans le kit {kits})"
   },
   "purchaseOrders": {
     "title": "Bons de commande",
@@ -1659,6 +1676,7 @@
     "getStarted": "Commencez par téléverser votre premier plugin ci-dessus.",
     "uploadsDisabled": "Les envois de ZIP sont désactivés sur cette instance. Les plugins signés peuvent toujours être installés depuis la marketplace.",
     "browseMarketplace": "Parcourir la marketplace",
+    "adminRequired": "Le téléversement, l’installation, la mise à jour et l’activation de plugins nécessitent un administrateur. Vous pouvez désactiver et supprimer des plugins.",
     "managedElsewhere": "Les plugins sont partagés par toutes les organisations de cette installation : seule l'organisation administratrice des plugins peut les installer, les mettre à jour ou les supprimer.",
     "tabs": {
       "installed": "Installés",
@@ -1772,6 +1790,7 @@
       "passwordHint": "Laisser vide pour conserver le mot de passe actuel",
       "secretSaved": "Enregistré. Laissez vide pour le conserver.",
       "encryption": "Chiffrement",
+      "encryptionHint": "TLS exige que le serveur propose STARTTLS ; choisissez « Aucun » uniquement pour un relais sans TLS sur un réseau de confiance.",
       "tls": "TLS",
       "ssl": "SSL",
       "none": "Aucun",
@@ -1957,7 +1976,7 @@
         "fullName": "Nom complet",
         "emailAddress": "Adresse e-mail",
         "password": "Mot de passe",
-        "minChars": "8 caractères minimum",
+        "minChars": "12 caractères minimum",
         "confirmPassword": "Confirmer le mot de passe",
         "baseRole": "Rôle de base",
         "member": "Membre",
@@ -2126,7 +2145,31 @@
         "invitation_sent": "Invitation à rejoindre une organisation envoyée",
         "invitation_accepted": "Invitation à rejoindre une organisation acceptée",
         "invitation_revoked": "Invitation à rejoindre une organisation révoquée",
-        "user_roles_synced": "Rôles personnalisés de l’utilisateur modifiés"
+        "user_roles_synced": "Rôles personnalisés de l’utilisateur modifiés",
+        "warehouse_access_policy_changed": "Règle d’accès aux entrepôts modifiée",
+        "plugin_uploaded": "Plugin téléversé",
+        "plugin_installed": "Plugin installé",
+        "plugin_updated": "Plugin mis à jour",
+        "plugin_activated": "Plugin activé",
+        "plugin_deactivated": "Plugin désactivé",
+        "plugin_deleted": "Plugin supprimé",
+        "auth_password_check_failed": "Mot de passe incorrect lors de la confirmation d’identité",
+        "user_password_changed": "Mot de passe modifié",
+        "user_email_changed": "Adresse e-mail de connexion modifiée",
+        "update_started": "Mise à jour lancée",
+        "update_finished": "Mise à jour terminée",
+        "update_failed": "Échec de la mise à jour",
+        "backup_created": "Sauvegarde créée",
+        "backup_restored": "Sauvegarde restaurée",
+        "backup_restore_failed": "Échec de la restauration de la sauvegarde",
+        "backup_deleted": "Sauvegarde supprimée",
+        "webhook_created": "Webhook créé",
+        "webhook_updated": "Webhook modifié",
+        "webhook_deleted": "Webhook supprimé",
+        "settings_shipping_changed": "Paramètres d’expédition modifiés",
+        "settings_exchange_rates_changed": "Paramètres des taux de change modifiés",
+        "serial_unreadable": "Vérifié sans numéro de série (illisible)",
+        "serial_unreadable_undone": "Vérification sans numéro de série annulée"
       },
       "subjects": {
         "Customer": "Client",
@@ -2147,7 +2190,12 @@
         "User": "Utilisateur",
         "Warehouse": "Entrepôt",
         "OrganizationInvitation": "Invitation à rejoindre une organisation",
-        "Organization": "Organisation"
+        "Plugin": "Plugin",
+        "Webhook": "Webhook",
+        "ShippingSetting": "Paramètres d’expédition",
+        "ExchangeRateSetting": "Paramètres des taux de change",
+        "Organization": "Organisation",
+        "ScanSession": "Session de scan"
       },
       "title": "Journal d'activité",
       "searchPlaceholder": "Rechercher dans les descriptions d'activité...",
@@ -2446,7 +2494,7 @@
         },
         "manage_plugins": {
           "label": "Gérer les plugins",
-          "description": "Peut installer, activer et supprimer des plugins"
+          "description": "Peut désactiver et supprimer des plugins. Installer, mettre à jour, téléverser ou activer du code de plugin nécessite aussi un administrateur"
         },
         "view_stock_audits": {
           "label": "Voir les inventaires de stock",
@@ -2467,6 +2515,10 @@
         "approve_stock_transfers": {
           "label": "Approuver les transferts de stock",
           "description": "Peut approuver ou rejeter les transferts de stock qui doivent être approuvés avant leur expédition"
+        },
+        "verify_without_serial": {
+          "label": "Vérifier sans numéro de série",
+          "description": "Peut vérifier une unité d’un produit suivi par numéro de série au poste de scan quand son numéro de série est illisible"
         },
         "view_warehouses": {
           "label": "Voir les entrepôts",
@@ -2785,7 +2837,7 @@
       "fullName": "Nom complet",
       "email": "Adresse e-mail",
       "password": "Mot de passe",
-      "passwordHint": "Au moins 8 caractères",
+      "passwordHint": "Au moins 12 caractères",
       "confirmPassword": "Confirmer le mot de passe",
       "confirmPasswordHint": "Confirmez votre mot de passe",
       "accessNote": "Ce compte administrateur aura un accès complet à votre installation Inventoros.",
@@ -2892,6 +2944,7 @@
       "inputLabel": "Entrer le code-barres ou le SKU",
       "inputPlaceholder": "Entrer le code-barres ou le SKU...",
       "lookup": "Rechercher",
+      "useCode": "Utiliser le code",
       "lookingUp": "Recherche du produit...",
       "notFound": "Produit non trouvé",
       "notFoundDesc": "Aucun produit trouvé avec ce code-barres ou SKU",
@@ -3658,6 +3711,7 @@
       "required": "Approbation requise"
     },
     "requestedBy": "Demandé par {name}",
+    "completesOnApproval": "Déplacement au poste de scan : l'approuver enregistre le transfert.",
     "decidedBy": {
       "approved": "Approuvé par {name}",
       "rejected": "Rejeté par {name}"
@@ -4509,10 +4563,13 @@
       "cancelled": "Annulé.",
       "sessionCancelled": "Session annulée. Rien n'a été transmis.",
       "abandon": "Abandonner",
+      "unreadable": "Illisible",
       "abandonArmed": "Scannez Abandonner une seconde fois pour supprimer cette session et ses {units} unités scannées. Tout autre scan la conserve.",
+      "heldPickHint": "Scannez Abandonner pour supprimer ce prélèvement et libérer ses unités.",
       "abandonKept": "Conservée.",
       "nothingToCancel": "Rien à annuler. Pour supprimer cette session, utilisez Abandonner.",
       "nothingToAbandon": "Aucune session ouverte à abandonner.",
+      "nothingUnreadable": "Rien à vérifier sans son numéro de série. Utilisez Illisible juste après que la vérification demande un numéro de série.",
       "expected": "Attendu",
       "scanned": "Scanné",
       "picked": "Prélevé",
@@ -4522,6 +4579,7 @@
       "counted": "Compté",
       "onHand": "En stock",
       "unassigned": "Sans emplacement",
+      "otherWarehouses": "Dans d’autres entrepôts",
       "batches": "Lots",
       "variants": "Variantes",
       "expires": "Expire le {date}",
@@ -4536,9 +4594,11 @@
       "short": "Manquant",
       "over": "Trop",
       "extra": "Non attendu",
+      "withoutSerial": "Vérifié sans numéro de série",
       "serial": "Numéro de série {serial} ({status})",
       "batch": "Lot {batch}",
       "notAllocated": "Non attribué à cette commande",
+      "otherShipment": "Préparé dans {shipment}",
       "batchSurplus": "Plus que la quantité enregistrée ({scanned} scannés, {recorded} enregistrés)",
       "documentChanged": "Ce document a changé après le début de la vérification. Le résultat le compare dans son état actuel.",
       "rescan": "Annulez et scannez à nouveau ces unités"
@@ -4610,6 +4670,7 @@
         "quantities": "Quantités",
         "adjust": "Ajustements",
         "count": "Comptage",
+        "verify": "Vérification",
         "modes": "Workflows"
       },
       "labels": {
@@ -4622,6 +4683,7 @@
         "ADD": "Ajouter du stock",
         "REMOVE": "Retirer du stock",
         "RECOUNT": "Recompter le prochain article à partir de zéro",
+        "UNREADABLE": "Illisible : vérifier sans le numéro de série",
         "QTY": "Quantité {qty}",
         "REASON": "Motif : {reason}",
         "MODE": "{workflow}"

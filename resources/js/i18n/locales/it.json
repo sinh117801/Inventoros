@@ -685,6 +685,10 @@
       "leaveEmptyToDisable": "Lascia vuoto per disattivare",
       "inventoryTracking": "Tracciamento inventario",
       "inventoryTrackingHint": "Scegli come tracciare le singole unità di questo prodotto.",
+      "verifySerialScan": "Scansione del numero di serie in verifica",
+      "verifySerialScanRequired": "Obbligatoria (predefinito)",
+      "verifySerialScanOptional": "Facoltativa",
+      "verifySerialScanHint": "Obbligatoria: la verifica alla postazione di scansione chiede il numero di serie di ogni unità. Facoltativa: viene accettato anche il codice a barre del prodotto.",
       "createCategoryFailed": "Impossibile creare la categoria. Riprova.",
       "createLocationFailed": "Impossibile creare l'ubicazione. Riprova."
     },
@@ -849,6 +853,19 @@
     "index": {
       "description": "Ordini dei clienti da tutti i canali."
     }
+  },
+  "orderPlanning": {
+    "title": "Piano di evasione",
+    "hint": "Confronta i magazzini a cui hai accesso. È solo un’istantanea: non riserva scorte, e le scorte possono cambiare prima del salvataggio dell’ordine.",
+    "check": "Confronta magazzini",
+    "failed": "Impossibile caricare il piano. Riprova.",
+    "empty": "Nessun magazzino attivo accessibile.",
+    "ready": "Tutti gli articoli disponibili",
+    "shortfall": "Manca {count} unità | Mancano {count} unità",
+    "use": "Usa magazzino",
+    "line": "{available} di {requested} disponibili; {incoming} in arrivo",
+    "transfer": "Trasferisci {count} × {sku} da {warehouse}",
+    "inKit": "(nel kit {kits})"
   },
   "purchaseOrders": {
     "title": "Ordini di acquisto",
@@ -1659,6 +1676,7 @@
     "getStarted": "Inizia caricando il tuo primo plugin qui sopra.",
     "uploadsDisabled": "I caricamenti ZIP sono disattivati su questa istanza. I plugin firmati possono comunque essere installati dal marketplace.",
     "browseMarketplace": "Sfoglia il marketplace",
+    "adminRequired": "Caricare, installare, aggiornare e attivare i plugin richiede un amministratore. Puoi disattivare ed eliminare i plugin.",
     "managedElsewhere": "I plugin sono condivisi da tutte le organizzazioni di questa installazione, quindi solo l'organizzazione amministratrice dei plugin può installarli, aggiornarli o rimuoverli.",
     "tabs": {
       "installed": "Installati",
@@ -1772,6 +1790,7 @@
       "passwordHint": "Lascia vuoto per mantenere la password attuale",
       "secretSaved": "Salvato. Lascia vuoto per mantenerlo.",
       "encryption": "Crittografia",
+      "encryptionHint": "TLS richiede che il server offra STARTTLS; scegli «Nessuna» solo per un relay senza TLS su una rete attendibile.",
       "tls": "TLS",
       "ssl": "SSL",
       "none": "Nessuna",
@@ -1957,7 +1976,7 @@
         "fullName": "Nome completo",
         "emailAddress": "Indirizzo e-mail",
         "password": "Password",
-        "minChars": "Minimo 8 caratteri",
+        "minChars": "Minimo 12 caratteri",
         "confirmPassword": "Conferma password",
         "baseRole": "Ruolo di base",
         "member": "Membro",
@@ -2126,7 +2145,31 @@
         "invitation_sent": "Invito all’organizzazione inviato",
         "invitation_accepted": "Invito all’organizzazione accettato",
         "invitation_revoked": "Invito all’organizzazione revocato",
-        "user_roles_synced": "Ruoli personalizzati dell’utente modificati"
+        "user_roles_synced": "Ruoli personalizzati dell’utente modificati",
+        "warehouse_access_policy_changed": "Criterio di accesso ai magazzini modificato",
+        "plugin_uploaded": "Plugin caricato",
+        "plugin_installed": "Plugin installato",
+        "plugin_updated": "Plugin aggiornato",
+        "plugin_activated": "Plugin attivato",
+        "plugin_deactivated": "Plugin disattivato",
+        "plugin_deleted": "Plugin eliminato",
+        "auth_password_check_failed": "Password errata durante la conferma dell'identità",
+        "user_password_changed": "Password cambiata",
+        "user_email_changed": "Email di accesso cambiata",
+        "update_started": "Aggiornamento avviato",
+        "update_finished": "Aggiornamento completato",
+        "update_failed": "Aggiornamento non riuscito",
+        "backup_created": "Backup creato",
+        "backup_restored": "Backup ripristinato",
+        "backup_restore_failed": "Ripristino del backup non riuscito",
+        "backup_deleted": "Backup eliminato",
+        "webhook_created": "Webhook creato",
+        "webhook_updated": "Webhook modificato",
+        "webhook_deleted": "Webhook eliminato",
+        "settings_shipping_changed": "Impostazioni di spedizione modificate",
+        "settings_exchange_rates_changed": "Impostazioni dei tassi di cambio modificate",
+        "serial_unreadable": "Verificato senza numero di serie (illeggibile)",
+        "serial_unreadable_undone": "Verifica senza numero di serie annullata"
       },
       "subjects": {
         "Customer": "Cliente",
@@ -2147,7 +2190,12 @@
         "User": "Utente",
         "Warehouse": "Magazzino",
         "OrganizationInvitation": "Invito all’organizzazione",
-        "Organization": "Organizzazione"
+        "Plugin": "Plugin",
+        "Webhook": "Webhook",
+        "ShippingSetting": "Impostazioni di spedizione",
+        "ExchangeRateSetting": "Impostazioni dei tassi di cambio",
+        "Organization": "Organizzazione",
+        "ScanSession": "Sessione di scansione"
       },
       "title": "Registro attività",
       "searchPlaceholder": "Cerca nelle descrizioni delle attività...",
@@ -2446,7 +2494,7 @@
         },
         "manage_plugins": {
           "label": "Gestisci plugin",
-          "description": "Può installare, attivare ed eliminare plugin"
+          "description": "Può disattivare ed eliminare plugin. Installare, aggiornare, caricare o attivare codice di plugin richiede anche un amministratore"
         },
         "view_stock_audits": {
           "label": "Visualizza inventari fisici",
@@ -2467,6 +2515,10 @@
         "approve_stock_transfers": {
           "label": "Approva trasferimenti di scorte",
           "description": "Può approvare o rifiutare i trasferimenti di scorte che richiedono approvazione prima della spedizione"
+        },
+        "verify_without_serial": {
+          "label": "Verifica senza numero di serie",
+          "description": "Può verificare un’unità di un prodotto tracciato per numero di serie alla postazione di scansione quando il numero di serie non è leggibile"
         },
         "view_warehouses": {
           "label": "Visualizza magazzini",
@@ -2785,7 +2837,7 @@
       "fullName": "Nome completo",
       "email": "Indirizzo e-mail",
       "password": "Password",
-      "passwordHint": "Almeno 8 caratteri",
+      "passwordHint": "Almeno 12 caratteri",
       "confirmPassword": "Conferma password",
       "confirmPasswordHint": "Conferma la tua password",
       "accessNote": "Questo account amministratore avrà accesso completo alla tua installazione Inventoros.",
@@ -2892,6 +2944,7 @@
       "inputLabel": "Inserisci codice a barre o SKU",
       "inputPlaceholder": "Inserisci codice a barre o SKU...",
       "lookup": "Cerca",
+      "useCode": "Usa codice",
       "lookingUp": "Ricerca del prodotto...",
       "notFound": "Prodotto non trovato",
       "notFoundDesc": "Nessun prodotto trovato con questo codice a barre o SKU",
@@ -3658,6 +3711,7 @@
       "required": "Approvazione richiesta"
     },
     "requestedBy": "Richiesto da {name}",
+    "completesOnApproval": "Spostamento dalla stazione di scansione: approvarlo registra il trasferimento.",
     "decidedBy": {
       "approved": "Approvato da {name}",
       "rejected": "Rifiutato da {name}"
@@ -4509,10 +4563,13 @@
       "cancelled": "Annullato.",
       "sessionCancelled": "Sessione annullata. Non è stato consegnato nulla.",
       "abandon": "Abbandona",
+      "unreadable": "Illeggibile",
       "abandonArmed": "Scansiona di nuovo Abbandona per scartare questa sessione e le sue {units} unità scansionate. Qualsiasi altra scansione la mantiene.",
+      "heldPickHint": "Scansiona Abbandona per scartare questo prelievo e liberarne le unità.",
       "abandonKept": "Mantenuta.",
       "nothingToCancel": "Niente da annullare. Per scartare questa sessione, usa Abbandona.",
       "nothingToAbandon": "Non c'è nessuna sessione aperta da abbandonare.",
+      "nothingUnreadable": "Niente da verificare senza il numero di serie. Usa Illeggibile subito dopo che la verifica chiede un numero di serie.",
       "expected": "Previsto",
       "scanned": "Scansionato",
       "picked": "Prelevato",
@@ -4522,6 +4579,7 @@
       "counted": "Contato",
       "onHand": "Disponibile",
       "unassigned": "Senza ubicazione",
+      "otherWarehouses": "In altri magazzini",
       "batches": "Lotti",
       "variants": "Varianti",
       "expires": "Scade il {date}",
@@ -4536,9 +4594,11 @@
       "short": "Mancante",
       "over": "Troppo",
       "extra": "Non previsto",
+      "withoutSerial": "Verificato senza numero di serie",
       "serial": "Numero di serie {serial} ({status})",
       "batch": "Lotto {batch}",
       "notAllocated": "Non assegnato a questo ordine",
+      "otherShipment": "Prelevato in {shipment}",
       "batchSurplus": "Più di quanto registrato ({scanned} scansionati, {recorded} registrati)",
       "documentChanged": "Questo documento è cambiato dopo l'inizio della verifica. Il risultato lo confronta con la versione attuale.",
       "rescan": "Annulla e scansiona di nuovo queste unità"
@@ -4610,6 +4670,7 @@
         "quantities": "Quantità",
         "adjust": "Rettifiche",
         "count": "Conteggio",
+        "verify": "Verifica",
         "modes": "Flussi di lavoro"
       },
       "labels": {
@@ -4622,6 +4683,7 @@
         "ADD": "Aggiungi stock",
         "REMOVE": "Rimuovi stock",
         "RECOUNT": "Riconta il prossimo articolo da zero",
+        "UNREADABLE": "Illeggibile: verifica senza il numero di serie",
         "QTY": "Quantità {qty}",
         "REASON": "Motivo: {reason}",
         "MODE": "{workflow}"

@@ -55,7 +55,7 @@ Successful response (`200`):
 }
 ```
 
-Store `token` securely. The plain-text value is shown **only once**.
+Store `token` securely. The plain-text value is shown **only once**. The response also carries `expires_at`: a login token expires after 30 days (set `API_LOGIN_TOKEN_DAYS` to change this). Sign in again for a new one. Tokens issued before 3.1.5 keep the expiry they had.
 
 ### Token management
 
@@ -68,6 +68,8 @@ Store `token` securely. The plain-text value is shown **only once**.
 | `DELETE /api/v1/tokens/{tokenId}`     | Revoke a specific token by id.                     |
 
 Users can also manage their own tokens in the app under **Settings > API tokens**: list them (name, abilities, last used, created), create one with abilities picked from the permissions they hold (the plaintext is shown once), and revoke them.
+
+Login is also limited per account: after 20 wrong passwords for one email within an hour (web and API together, from any address), `POST /api/v1/login` for that email returns `429` until the hour is up, even with the right password. A completed password reset or `php artisan inventoros:unlock-sign-in <email>` clears it. The web sign-in exempts a browser that has signed in to the account since 3.1.5; API login has no such exemption, so anyone who knows an account's email can stop `/login` from issuing tokens for it. Scripts and integrations should use a long-lived token from **Settings > API tokens** rather than calling `/login` repeatedly.
 
 ## Multi-tenancy
 
@@ -86,6 +88,8 @@ Every permission string is a case of `App\Enums\Permission` (a test fails if a r
 When a token was created with a list of abilities, the token must also include the permission, so a scoped token can never exceed its abilities even when its user holds more. Tokens with `*` (and older tokens created without abilities) fall back to the user's permissions.
 
 `POST /api/v1/tokens` never mints a token broader than the one calling it: a scoped token can only mint tokens with a subset of its own abilities, only an admin calling with an unrestricted token can mint `*`, and a non-admin's token is always an explicit list of permissions they hold. Leaving `abilities` out grants everything the caller may grant.
+
+A token minted through `POST /api/v1/tokens` always expires. Send `expires_in_days` (`30`, `90` or `365`; default `90`); the new token never outlives the calling token, so if the caller expires sooner the new token expires at the same moment. The response includes `expires_at`.
 
 A request lacking the required permission returns `403 forbidden`.
 
@@ -206,7 +210,7 @@ All paths are relative to `/api/v1`.
 | Categories            | `GET/POST /categories`, `GET/PUT/DELETE /categories/{id}`                                        |
 | Locations             | `GET/POST /locations`, `GET/PUT/DELETE /locations/{id}`                                          |
 | Warehouses            | `GET/POST /warehouses`, `GET/PUT/DELETE /warehouses/{id}`                                        |
-| Orders                | `GET/POST /orders`, `GET/PUT/DELETE /orders/{id}`, `POST /orders/{id}/{approve,reject}`, `POST /orders/{id}/invoice/email` |
+| Orders                | `GET/POST /orders`, `GET/PUT/DELETE /orders/{id}`, `POST /orders/{id}/{approve,reject}`, `POST /orders/{id}/invoice/email`, `POST /orders/fulfillment-plan` |
 | Order Payments        | `GET/POST /orders/{id}/payments`, `POST /orders/{id}/refunds`, `POST /orders/{id}/payments/{payment}/void` |
 | Shipments             | `GET/POST /orders/{id}/shipments`, `GET /shipments`, `GET /shipments/{id}`, `POST /shipments/{id}/{rates,buy-label,void-label,ship}` |
 | Customers             | `GET/POST /customers`, `GET/PUT/DELETE /customers/{id}`, `GET /customers/{id}/orders`            |
@@ -264,6 +268,8 @@ curl -X POST "${APP_URL}/api/v1/products" \
     "tracking_type": "none"
   }'
 ```
+
+A serial-tracked product (`"tracking_type": "serial"`) also takes `verify_serial_scan`: `"required"` or `null` (the default) makes Verify at the scan station ask for each unit's serial, `"optional"` accepts the product's plain barcode too. Any other value is a `422`.
 
 #### Adjust stock
 
@@ -401,7 +407,7 @@ For Vue/Inertia frontends inside Inventoros itself, the same token mechanism wor
 
 ## Webhooks
 
-Manage subscriptions with the `/webhooks` endpoints (permission `manage_organization`) or under **Settings > Webhooks**. The HMAC-SHA256 signing secret is returned only by `POST /webhooks` and `POST /webhooks/{id}/regenerate-secret`; store it then. `GET /webhooks/{id}/deliveries` lists recent deliveries with their status and response.
+Manage subscriptions with the `/webhooks` endpoints (permission `manage_organization`) or under **Settings > Webhooks**. The HMAC-SHA256 signing secret is returned only by `POST /webhooks` and `POST /webhooks/{id}/regenerate-secret`; store it then. `GET /webhooks/{id}/deliveries` lists recent deliveries with their status and response. Creating, changing and deleting a webhook (on the web or over the API) is recorded in the activity log as a security event (`webhook.created`, `webhook.updated`, `webhook.deleted`) with the user and the events. The URL is recorded without anything that could authenticate to the receiver: scheme, host and port, with any path shown as `/…` and the first 8 hex digits of its SHA-256 so two webhooks on one host can be told apart, and no user name, password, query string or fragment (`https://hooks.example.com/… #1a2b3c4d`); a change says whether the URL changed. A new secret shows only as `secret` in the list of changed fields, never its value.
 
 Events are fired by model observers after the database transaction commits, so they fire the same way from the web app, the REST API and GraphQL, and a rolled-back change never fires one.
 
@@ -457,3 +463,7 @@ The current API is `v1`, served at `/api/v1`. Future incompatible changes will b
 `GET /api/v1/stock-balances` requires `view_products` and lists stock per product or variant SKU and location. Filter by `search`, `warehouse_id`, `location_id`, `out_of_stock` or `include_zero`; sort by any displayed column with `sort_by` and `sort_dir`. Pagination defaults to 25 and is capped at 100. Warehouse assignments are enforced, including for filters. Unassigned units are visible only to unrestricted users.
 
 Rows include `on_hand`, location-scoped `reserved`, `available` and `in_transit`. Available is capped by total SKU availability; when unlocated reservations also constrain that total, availability at different bins must not be summed. Incoming stock is unavailable until receipt. The Stock by warehouse screen and its permission-gated CSV export use the same query; MCP exposes `list_stock_balances`.
+
+### Order fulfillment plan
+
+`POST /api/v1/orders/fulfillment-plan` compares warehouses for an order before it is created. Send `items` (1 to 100 lines, each with `product_id`, `product_variant_id` for a product sold by variant, and a positive integer `quantity`). It needs both `create_orders` and `view_products`, and returns up to 10 active warehouses the caller can access, ranked by how much of the order each can fill from its own bins, then by warehouse priority. Each candidate has `can_fulfill`, `missing_units` and `uncovered_units`, a line per SKU (`available`, `in_transit`, `shortfall`) and suggested bin transfers from the caller's other warehouses. Lines for the same SKU are combined. A kit line is planned through its components, as the order would take them, and those lines list the kit in `kit_skus`. Incoming stock is not counted as available, and product and bin reservations reduce what is available. The plan reserves and moves nothing; stock can change before the order is saved. The new order screen uses it to pick a warehouse or open a suggested transfer; MCP exposes `plan_order_fulfillment`.

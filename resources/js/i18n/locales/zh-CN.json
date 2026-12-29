@@ -685,6 +685,10 @@
       "leaveEmptyToDisable": "留空则停用",
       "inventoryTracking": "库存跟踪",
       "inventoryTrackingHint": "选择如何跟踪此产品的单件商品。",
+      "verifySerialScan": "核验时扫描序列号",
+      "verifySerialScanRequired": "必需（默认）",
+      "verifySerialScanOptional": "可选",
+      "verifySerialScanHint": "必需：扫描站核验时要求扫描每件商品的序列号。可选：也接受商品本身的条码。",
       "createCategoryFailed": "创建分类失败。请重试。",
       "createLocationFailed": "创建库位失败。请重试。"
     },
@@ -849,6 +853,19 @@
     "index": {
       "description": "来自所有渠道的客户订单。"
     }
+  },
+  "orderPlanning": {
+    "title": "履约计划",
+    "hint": "比较您可访问的仓库。这只是当前快照：不会预留库存，库存在订单保存前可能发生变化。",
+    "check": "比较仓库",
+    "failed": "无法加载计划，请重试。",
+    "empty": "没有可访问的启用仓库。",
+    "ready": "所有商品库存充足",
+    "shortfall": "缺少 {count} 件 | 缺少 {count} 件",
+    "use": "使用此仓库",
+    "line": "需要 {requested} 件，可用 {available} 件，在途 {incoming} 件",
+    "transfer": "从 {warehouse} 调拨 {count} 件 {sku}",
+    "inKit": "（套件 {kits} 中）"
   },
   "purchaseOrders": {
     "title": "采购订单",
@@ -1659,6 +1676,7 @@
     "getStarted": "在上方上传第一个插件开始使用。",
     "uploadsDisabled": "此实例已关闭 ZIP 上传。仍可从插件市场安装已签名的插件。",
     "browseMarketplace": "浏览插件市场",
+    "adminRequired": "上传、安装、更新和启用插件需要管理员权限。你可以停用和删除插件。",
     "managedElsewhere": "插件由此安装中的所有组织共享，因此只有插件管理组织可以安装、更新或删除插件。",
     "tabs": {
       "installed": "已安装",
@@ -1772,6 +1790,7 @@
       "passwordHint": "留空以保持当前密码",
       "secretSaved": "已保存。留空以保持不变。",
       "encryption": "加密方式",
+      "encryptionHint": "TLS 要求服务器提供 STARTTLS；仅当受信任网络中的中继不支持 TLS 时才选择“无”。",
       "tls": "TLS",
       "ssl": "SSL",
       "none": "无",
@@ -1957,7 +1976,7 @@
         "fullName": "姓名",
         "emailAddress": "邮箱地址",
         "password": "密码",
-        "minChars": "至少 8 个字符",
+        "minChars": "至少 12 个字符",
         "confirmPassword": "确认密码",
         "baseRole": "基础角色",
         "member": "成员",
@@ -2126,7 +2145,31 @@
         "invitation_sent": "已发送组织邀请",
         "invitation_accepted": "已接受组织邀请",
         "invitation_revoked": "已撤销组织邀请",
-        "user_roles_synced": "已更改用户的自定义角色"
+        "user_roles_synced": "已更改用户的自定义角色",
+        "warehouse_access_policy_changed": "已更改仓库访问策略",
+        "plugin_uploaded": "已上传插件",
+        "plugin_installed": "已安装插件",
+        "plugin_updated": "已更新插件",
+        "plugin_activated": "已启用插件",
+        "plugin_deactivated": "已停用插件",
+        "plugin_deleted": "已删除插件",
+        "auth_password_check_failed": "确认身份时密码错误",
+        "user_password_changed": "已更改密码",
+        "user_email_changed": "已更改登录邮箱",
+        "update_started": "已开始更新",
+        "update_finished": "更新已完成",
+        "update_failed": "更新失败",
+        "backup_created": "已创建备份",
+        "backup_restored": "已恢复备份",
+        "backup_restore_failed": "恢复备份失败",
+        "backup_deleted": "已删除备份",
+        "webhook_created": "已创建 Webhook",
+        "webhook_updated": "已更改 Webhook",
+        "webhook_deleted": "已删除 Webhook",
+        "settings_shipping_changed": "已更改配送设置",
+        "settings_exchange_rates_changed": "已更改汇率设置",
+        "serial_unreadable": "已在无序列号的情况下核验（无法读取）",
+        "serial_unreadable_undone": "已撤销无序列号的核验"
       },
       "subjects": {
         "Customer": "客户",
@@ -2147,7 +2190,12 @@
         "User": "用户",
         "Warehouse": "仓库",
         "OrganizationInvitation": "组织邀请",
-        "Organization": "组织"
+        "Plugin": "插件",
+        "Webhook": "Webhook",
+        "ShippingSetting": "配送设置",
+        "ExchangeRateSetting": "汇率设置",
+        "Organization": "组织",
+        "ScanSession": "扫描会话"
       },
       "title": "活动日志",
       "searchPlaceholder": "搜索活动描述...",
@@ -2446,7 +2494,7 @@
         },
         "manage_plugins": {
           "label": "管理插件",
-          "description": "可以安装、启用和删除插件"
+          "description": "可以停用和删除插件。安装、更新、上传或启用插件代码还需要管理员权限"
         },
         "view_stock_audits": {
           "label": "查看库存盘点",
@@ -2467,6 +2515,10 @@
         "approve_stock_transfers": {
           "label": "审批库存调拨",
           "description": "可以批准或拒绝发运前需要审批的库存调拨"
+        },
+        "verify_without_serial": {
+          "label": "无序列号核验",
+          "description": "在序列号无法读取时，可在扫描工作站核验一件按序列号跟踪的商品"
         },
         "view_warehouses": {
           "label": "查看仓库",
@@ -2785,7 +2837,7 @@
       "fullName": "姓名",
       "email": "邮箱地址",
       "password": "密码",
-      "passwordHint": "至少 8 个字符",
+      "passwordHint": "至少 12 个字符",
       "confirmPassword": "确认密码",
       "confirmPasswordHint": "请确认您的密码",
       "accessNote": "此管理员账户将拥有 Inventoros 安装的完全访问权限。",
@@ -2892,6 +2944,7 @@
       "inputLabel": "输入条形码或 SKU",
       "inputPlaceholder": "输入条形码或 SKU...",
       "lookup": "查找",
+      "useCode": "使用此代码",
       "lookingUp": "正在查找产品...",
       "notFound": "未找到产品",
       "notFoundDesc": "未找到使用此条形码或 SKU 的产品",
@@ -3658,6 +3711,7 @@
       "required": "需要审批"
     },
     "requestedBy": "申请人：{name}",
+    "completesOnApproval": "扫描站移库：批准后即记账该调拨。",
     "decidedBy": {
       "approved": "由 {name} 批准",
       "rejected": "由 {name} 拒绝"
@@ -4509,10 +4563,13 @@
       "cancelled": "已取消。",
       "sessionCancelled": "会话已取消。未交接任何内容。",
       "abandon": "放弃",
+      "unreadable": "无法读取",
       "abandonArmed": "再次扫描“放弃”以丢弃此会话及其已扫描的 {units} 件。扫描其他任何内容则保留。",
+      "heldPickHint": "扫描“放弃”以丢弃此次拣货并释放已拣的货品。",
       "abandonKept": "已保留。",
       "nothingToCancel": "没有可取消的内容。要丢弃此会话，请使用“放弃”。",
       "nothingToAbandon": "没有可放弃的未完成会话。",
+      "nothingUnreadable": "没有可在无序列号情况下核验的内容。请在核验要求扫描序列号后立即使用“无法读取”。",
       "expected": "预期",
       "scanned": "已扫描",
       "picked": "已拣货",
@@ -4522,6 +4579,7 @@
       "counted": "已盘点",
       "onHand": "现有库存",
       "unassigned": "未分配库位",
+      "otherWarehouses": "在其他仓库",
       "batches": "批次",
       "variants": "变体",
       "expires": "有效期至 {date}",
@@ -4536,9 +4594,11 @@
       "short": "不足",
       "over": "过多",
       "extra": "非预期",
+      "withoutSerial": "无序列号核验",
       "serial": "序列号 {serial}（{status}）",
       "batch": "批次 {batch}",
       "notAllocated": "未分配给此订单",
+      "otherShipment": "已拣入 {shipment}",
       "batchSurplus": "超过记录数量(已扫描 {scanned},已记录 {recorded})",
       "documentChanged": "核对开始后此单据已更改。结果按其当前内容比较。",
       "rescan": "撤销并重新扫描这些单元"
@@ -4610,6 +4670,7 @@
         "quantities": "数量",
         "adjust": "调整",
         "count": "盘点",
+        "verify": "核验",
         "modes": "工作流"
       },
       "labels": {
@@ -4622,6 +4683,7 @@
         "ADD": "增加库存",
         "REMOVE": "减少库存",
         "RECOUNT": "将下一件商品从零重新盘点",
+        "UNREADABLE": "无法读取：不扫序列号直接核验",
         "QTY": "数量 {qty}",
         "REASON": "原因：{reason}",
         "MODE": "{workflow}"
