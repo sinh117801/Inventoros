@@ -18,11 +18,14 @@ use App\Domains\Platform\Support\PluginQueryGuard;
 use App\Domains\Purchasing\Models\ProductSupplier;
 use App\Domains\Purchasing\Models\Supplier;
 use App\Domains\Purchasing\Models\SupplierPriceHistory;
+use App\Domains\Purchasing\Support\SupplierVisibility;
 use App\Domains\Sales\Support\BackorderSettings;
+use App\Domains\Stock\Enums\TrackingType;
 use App\Domains\Stock\Models\ProductLocation;
 use App\Domains\Stock\Models\VariantLocationStock;
 use App\Domains\Stock\Services\ProductLocationStockService;
 use App\Domains\Stock\Services\StockReservationService;
+use App\Domains\Stock\Services\TrackedStockReconciliationService;
 use App\Domains\Stock\Services\WarehouseAccessService;
 use App\Domains\Stock\Services\WarehouseStockLevelService;
 use App\Http\Controllers\Controller;
@@ -115,8 +118,10 @@ class ProductController extends Controller
             ->active()
             ->get(['id', 'name']);
 
+        // The location filter offers the user's own warehouses only.
         $locations = ProductLocation::forOrganization($organizationId)
             ->active()
+            ->tap(fn ($query) => app(WarehouseAccessService::class)->scopeLocations($query, $request->user()))
             ->get(['id', 'name']);
 
         // How many of each kit on this page can be made, and which component
@@ -161,8 +166,10 @@ class ProductController extends Controller
             ->active()
             ->get(['id', 'name']);
 
+        // Locations in the user's warehouses: ProductService refuses others.
         $locations = ProductLocation::forOrganization($organizationId)
             ->active()
+            ->tap(fn ($query) => app(WarehouseAccessService::class)->scopeLocations($query, $request->user()))
             ->get(['id', 'name', 'code']);
 
         [$currencies, $defaultCurrency] = $this->currencyOptions((int) $organizationId);
@@ -222,12 +229,19 @@ class ProductController extends Controller
         // only the request-lifecycle after-hook remains here.
         do_action('product_after_create', $product, $request);
 
+        $redirect = redirect()->route('products.index')->with('success', __('Product created successfully.'));
+
+        // Opening stock on a serial- or batch-tracked product is allowed (PO
+        // receipts book units the same way) but has no records behind it.
+        $untracked = app(TrackedStockReconciliationService::class)->untrackedUnits($product);
+        if ($untracked > 0) {
+            $redirect->with('warning', $product->tracking_type === TrackingType::SERIAL
+                ? __('Opening stock of :count has no serial records yet. Add the serial numbers on the product page; with strict tracked stock on, orders cannot use units that have none.', ['count' => $untracked])
+                : __('Opening stock of :count has no batch records yet. Add the batches on the product page; with strict tracked stock on, orders cannot use units that have none.', ['count' => $untracked]));
+        }
+
         // Hook: Modify redirect response
-        $response = apply_filters('product_store_response',
-            redirect()->route('products.index')->with('success', __('Product created successfully.')),
-            $product,
-            $request
-        );
+        $response = apply_filters('product_store_response', $redirect, $product, $request);
 
         return $response;
     }
@@ -240,7 +254,7 @@ class ProductController extends Controller
     public function show(Product $product): Response
     {
         $product->append('image_urls');
-        $eagerLoad = ['category', 'location', 'organization', 'options', 'variants', 'batches', 'serials', 'suppliers'];
+        $eagerLoad = ['category', 'location', 'options', 'variants', 'batches', 'serials', 'suppliers'];
 
         // Eager-load components for kits and assemblies
         if (in_array($product->type, ['kit', 'assembly'])) {
@@ -249,6 +263,10 @@ class ProductController extends Controller
 
         $product->load($eagerLoad);
         $this->narrowSuppliers($product);
+        // The organization record (approval thresholds, the marketplace
+        // account) belongs to the settings pages, not to this one, even when
+        // something on the model loaded it (the preorder check does).
+        $product->makeHidden('organization');
 
         // Ensure user can only view products from their organization
         if ($product->organization_id !== auth()->user()->organization_id) {
@@ -317,6 +335,9 @@ class ProductController extends Controller
             'warehouseStockLevels' => app(WarehouseStockLevelService::class)->levelsForProduct($product, auth()->user()),
             // On hand / reserved / available, for the product and each variant.
             'stockAvailability' => $this->stockAvailability($product),
+            // Batch/serial products: units with no batch or serial record
+            // (stock minus the tracked total, as the reconcile command counts).
+            'untrackedUnits' => app(TrackedStockReconciliationService::class)->untrackedUnits($product),
             // For a kit: how many can be made from its components, why it
             // cannot be sold when it cannot (null for a kit that can be), and
             // per component what it allows and whether it holds the kit back.
@@ -424,8 +445,14 @@ class ProductController extends Controller
             ->active()
             ->get(['id', 'name']);
 
+        // Locations in the user's warehouses, plus the product's current one
+        // so the form does not silently move it.
+        $warehouseIds = app(WarehouseAccessService::class)->accessibleWarehouseIds($request->user());
         $locations = ProductLocation::forOrganization($organizationId)
             ->active()
+            ->when($warehouseIds !== null, fn ($query) => $query->where(fn ($inner) => $inner
+                ->whereIn('warehouse_id', $warehouseIds)
+                ->when($product->location_id !== null, fn ($current) => $current->orWhere('id', $product->location_id))))
             ->get(['id', 'name', 'code']);
 
         // Load options, variants and supplier links
@@ -450,6 +477,9 @@ class ProductController extends Controller
             'productTypes' => $productTypes,
             'barcodeTypes' => BarcodeType::options(),
             'backordersEnabled' => BackorderSettings::forOrganization($organizationId)->enabled,
+            // Its stock, serials and batches were booked under the current
+            // type, so the form shows the select disabled with the reason.
+            'trackingLocked' => $product->holdsTrackedUnits(),
             'pluginComponents' => [
                 'header' => get_page_components('products.edit', 'header'),
                 'beforeForm' => get_page_components('products.edit', 'before-form'),
@@ -486,7 +516,8 @@ class ProductController extends Controller
             $this->productService->update($product, $validated);
         } catch (InvalidStateException $e) {
             // The change would hide stock (variants on or off, or a stocked
-            // variant removed). Keep the form and say why, on the field that
+            // variant removed) or change the tracking type of a product
+            // holding units. Keep the form and say why, on the field that
             // changed.
             $field = ProductService::variantModeErrorField($e, $wasFlagged, $validated);
 
@@ -597,13 +628,7 @@ class ProductController extends Controller
      */
     private function narrowSuppliers(Product $product): void
     {
-        if (auth()->user()?->hasPermission('view_suppliers')) {
-            return;
-        }
-
-        $product->suppliers->each(
-            fn (Supplier $supplier) => $supplier->setVisible(['id', 'name', 'code', 'currency', 'pivot'])
-        );
+        SupplierVisibility::narrow(auth()->user(), $product->suppliers, ['pivot']);
     }
 
     /**

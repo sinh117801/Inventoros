@@ -18,6 +18,7 @@ use App\Domains\Stock\Enums\TrackingType;
 use App\Domains\Stock\Models\ProductLocation;
 use App\Domains\Stock\Models\StockAdjustment;
 use App\Domains\Stock\Services\ProductLocationStockService;
+use App\Domains\Stock\Services\TrackedStockReconciliationService;
 use App\Domains\Stock\Services\WarehouseAccessService;
 use App\Support\SpreadsheetSafety;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -571,6 +572,7 @@ final class ProductsImport extends ProductSpreadsheetValueBinder implements Skip
             // The row's location was authorized above against the warehouse
             // ids memoized for this import, so don't look them up again.
             app(ProductService::class)->recordOpeningStock($product, $this->actor, locationAuthorized: $this->actingUser() !== null);
+            $this->warnUntrackedOpeningStock($product, $rowNumber);
             $created = true;
         }
 
@@ -730,7 +732,7 @@ final class ProductsImport extends ProductSpreadsheetValueBinder implements Skip
             }
 
             $current = $product?->tracking_type?->value ?? TrackingType::NONE->value;
-            if ($product !== null && $type !== $current && $this->hasTrackedHistory($product)) {
+            if ($product !== null && $type !== $current && $product->holdsTrackedUnits()) {
                 throw new InvalidArgumentException("The tracking type cannot change from {$current} to {$type} while the product has stock or serial or batch records; the row was skipped.");
             }
             if ($product !== null && $type !== $current && $type !== TrackingType::NONE->value && (int) $row['stock'] !== 0) {
@@ -756,6 +758,23 @@ final class ProductsImport extends ProductSpreadsheetValueBinder implements Skip
     }
 
     /**
+     * A new serial- or batch-tracked product may start with stock, as a PO
+     * receipt may, but its units have no serial or batch records yet: warn,
+     * never refuse.
+     */
+    private function warnUntrackedOpeningStock(Product $product, int $rowNumber): void
+    {
+        $untracked = app(TrackedStockReconciliationService::class)->untrackedUnits($product);
+        if ($untracked === 0) {
+            return;
+        }
+
+        $this->warn($rowNumber, $product->tracking_type === TrackingType::SERIAL
+            ? "Opening stock of {$untracked} has no serial records yet. Add the serial numbers on the product page; with strict tracked stock on, orders cannot use units that have none."
+            : "Opening stock of {$untracked} has no batch records yet. Add the batches on the product page; with strict tracked stock on, orders cannot use units that have none.");
+    }
+
+    /**
      * A text column's cell as a string. A spreadsheet TRUE or FALSE is not
      * one of the allowed words, so it fails the row instead of reading as
      * blank (and keeping the value) or as "1".
@@ -770,15 +789,6 @@ final class ProductsImport extends ProductSpreadsheetValueBinder implements Skip
         }
 
         return (string) $value;
-    }
-
-    private function hasTrackedHistory(Product $product): bool
-    {
-        // A product sold by variant keeps its units on the variants.
-        return (int) $product->stock !== 0
-            || $product->variants()->where('stock', '!=', 0)->exists()
-            || $product->serials()->exists()
-            || $product->batches()->exists();
     }
 
     /**

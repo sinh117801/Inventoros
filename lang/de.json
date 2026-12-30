@@ -87,6 +87,8 @@
     "Category updated successfully.": "Aktualisiert: Kategorie.",
     "Category deleted successfully.": "Gelöscht: Kategorie.",
     "Product created successfully.": "Erstellt: Produkt.",
+    "Opening stock of :count has no serial records yet. Add the serial numbers on the product page; with strict tracked stock on, orders cannot use units that have none.": "Der Anfangsbestand von :count hat noch keine Seriennummern-Einträge. Erfassen Sie die Seriennummern auf der Produktseite; bei strikter Bestandsverfolgung können Aufträge Einheiten ohne Eintrag nicht verwenden.",
+    "Opening stock of :count has no batch records yet. Add the batches on the product page; with strict tracked stock on, orders cannot use units that have none.": "Der Anfangsbestand von :count hat noch keine Chargen-Einträge. Erfassen Sie die Chargen auf der Produktseite; bei strikter Bestandsverfolgung können Aufträge Einheiten ohne Eintrag nicht verwenden.",
     "Product updated successfully.": "Aktualisiert: Produkt.",
     "Product duplicated successfully.": "Dupliziert: Produkt.",
     "Product deleted successfully.": "Gelöscht: Produkt.",
@@ -334,6 +336,7 @@
     "This product holds stock of its own (on hand, in a location or reserved). Bring it to zero with a stock adjustment before selling it by variant.": "Dieses Produkt hat eigenen Bestand (vorrätig, an einem Lagerplatz oder reserviert). Setzen Sie ihn mit einer Bestandsanpassung auf null, bevor Sie es nach Varianten verkaufen.",
     "Variant :variant still holds stock (on hand, in a location or reserved). Bring it to zero with a stock adjustment before removing it or turning variants off.": "Die Variante :variant hat noch Bestand (vorrätig, an einem Lagerplatz oder reserviert). Setzen Sie ihn mit einer Bestandsanpassung auf null, bevor Sie sie entfernen oder Varianten ausschalten.",
     "This variant holds stock, so it cannot be deleted or deactivated. Move its stock or adjust it to zero first.": "Diese Variante hat Bestand und kann daher weder gelöscht noch deaktiviert werden. Lagern Sie ihren Bestand zuerst um oder setzen Sie ihn mit einer Bestandsanpassung auf null.",
+    "The tracking type cannot change while the product has stock or serial or batch records.": "Die Bestandsverfolgung kann nicht geändert werden, solange das Produkt Bestand oder Seriennummern- oder Chargendatensätze hat.",
     "Not enough free disk space to update safely: about :needed is needed and :free is free. Nothing was changed. Free up space (old backups in storage/app/backups, for example) and try again.": "Nicht genug freier Speicherplatz für ein sicheres Update: Benötigt werden etwa :needed, frei sind :free. Es wurde nichts geändert. Geben Sie Speicherplatz frei (zum Beispiel alte Sicherungen in storage/app/backups) und versuchen Sie es erneut.",
     "Uploading, installing, updating or activating a plugin needs an administrator, because plugin code runs for every organization on this installation.": "Zum Hochladen, Installieren, Aktualisieren oder Aktivieren eines Plugins ist ein Administrator erforderlich, da Plugin-Code für jede Organisation dieser Installation ausgeführt wird.",
     "plugin.json names the plugin \":declared\", but the package contains \":slug\". The folder name is the plugin's slug.": "plugin.json nennt das Plugin \":declared\", das Paket enthält aber \":slug\". Der Ordnername ist der Slug des Plugins.",
@@ -361,5 +364,8 @@
     "uppercase letters, digits, spaces and - . $ / + % (up to 43)": "Großbuchstaben, Ziffern, Leerzeichen und - . $ / + % (bis zu 43)",
     "Choose an active product in this organization.": "Wählen Sie ein aktives Produkt dieser Organisation.",
     "Choose an active variant belonging to this product.": "Wählen Sie eine aktive Variante dieses Produkts.",
-    "A kit is sold without a variant.": "Ein Set wird ohne Variante verkauft."
+    "A kit is sold without a variant.": "Ein Set wird ohne Variante verkauft.",
+    "Invoice :number emailed to :to.": "Rechnung :number an :to gesendet.",
+    "Invoice :number emailed to the customer's address on file.": "Rechnung :number an die hinterlegte Adresse des Kunden gesendet.",
+    "This address belongs to a member of your organization and cannot be a portal contact.": "Diese Adresse gehört einem Mitglied Ihrer Organisation und kann kein Portalkontakt sein."
 }

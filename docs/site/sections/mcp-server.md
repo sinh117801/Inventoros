@@ -127,22 +127,22 @@ Stock:
 
 Sales:
 
-- `list_orders` (`view_orders`). Paginated orders with status, source, warehouse, and date filters.
-- `get_order` (`view_orders`). Single order with line items.
+- `list_orders` (`view_orders`). Paginated orders with status, source, warehouse, and date filters. A user limited to some warehouses sees only orders bound to those warehouses and orders with no warehouse.
+- `get_order` (`view_orders`). Single order with line items. An order bound to a warehouse the user cannot access is refused.
 - `create_order` (`create_orders`). Create an order; decrements stock; fails if any line is short. Accepts optional line and order discounts (applied before tax), and per-line `tax_rate` (the server computes the line tax) or `tax` amounts. Destructive.
 - `plan_order_fulfillment` (`create_orders` and `view_products`). Compare the warehouses you can access for an order before creating it, with shortages, incoming transfers and suggested bin transfers. Kit lines are planned through their components. Reserves and changes nothing.
-- `email_order_invoice` (`edit_orders`). Email the order's invoice PDF to the customer, with optional CC and message. `to` and CC must be addresses on file for the order's customer or users of the organization; pass a customer contact as `to` to reach someone else at the customer, and use the web UI for anyone else. Destructive.
-- `record_payment` (`record_payments`). Record a payment against an order. Partial payments are fine; a payment above the balance due needs `allow_overpayment`; cancelled orders are refused. Destructive.
-- `list_shipments` (`view_shipments`). Paginated shipments with carrier, tracking and status; filter by order or status.
+- `email_order_invoice` (`edit_orders`). Email the order's invoice PDF to the customer, with optional CC and message. `to` and CC must be addresses on file for the order's customer or users of the organization; pass a customer contact as `to` to reach someone else at the customer, and use the web UI for anyone else. A refusal does not list the addresses on file, and the reply names the customer record's address only for a user with `view_customers`. Destructive.
+- `record_payment` (`record_payments`). Record a payment against an order. Partial payments are fine; a payment above the balance due needs `allow_overpayment`; cancelled orders and orders bound to a warehouse you cannot access are refused. The reply includes the order's payment position only with `view_payments`. Destructive.
+- `list_shipments` (`view_shipments`). Paginated shipments with carrier, tracking and status; filter by order or status. A user limited to some warehouses sees only shipments from those warehouses.
 - `create_shipment` (`create_shipments`). Record a shipment with manual tracking, optionally marking it shipped. A `tracking_url` must be on a known carrier's site, and the customer is emailed only at an address on file. Destructive.
 
 Purchasing:
 
 - `list_suppliers` (`view_suppliers`). Supplier list.
 - `list_purchase_orders` (`view_purchase_orders`). Paginated POs with status and supplier filters.
-- `get_purchase_order` (`view_purchase_orders`). Single PO with supplier and line items (with `tax_rate` and `tax`), its `tax_breakdown` per rate, and its exchange rate snapshot and totals in the organization's currency.
+- `get_purchase_order` (`view_purchase_orders`). Single PO with supplier and line items (with `tax_rate` and `tax`), its `tax_breakdown` per rate, and its exchange rate snapshot and totals in the organization's currency. The supplier's email is included only with `edit_purchase_orders` or `view_suppliers`.
 - `create_purchase_order` (`create_purchase_orders`). Create a draft PO. Does not affect stock until received. In another currency it takes the organization's exchange rate; an `exchange_rate` given by the user needs `override_purchase_order_exchange_rate`. Lines accept `tax_rate` (the server computes the line tax; unit costs stay net) or a `tax` amount; no rate is taken from the product unless sent. Destructive.
-- `send_purchase_order` (`edit_purchase_orders`). Email the PO to the supplier's address on file with the PO PDF attached (to or CC may also be users of the organization; use the web UI for anyone else, and note that a supplier without an email address cannot be sent through MCP) and mark a draft as sent. A PO that is already sent or partly received can be re-sent; its status is unchanged. Destructive.
+- `send_purchase_order` (`edit_purchase_orders`). Email the PO to the supplier's address on file with the PO PDF attached (to or CC may also be users of the organization; use the web UI for anyone else, and note that a supplier without an email address cannot be sent through MCP) and mark a draft as sent. A PO that is already sent or partly received can be re-sent; its status is unchanged. Without `view_suppliers`, a copy that also goes to a user names the supplier without its contact details. Destructive.
 - `mark_purchase_order_sent` (`edit_purchase_orders`). Mark a draft PO as sent without emailing anyone, for orders placed with the supplier another way (the supplier's website, a phone call), so it can be received. Only drafts with at least one item; a draft that needs approval must be approved first. Destructive.
 - `receive_purchase_order` (`receive_purchase_orders`). Receive items; writes stock; transitions to partial or received. Destructive.
 - `submit_purchase_order_for_approval` (`edit_purchase_orders`). Put a draft PO in front of the approvers when the organization requires approval. Approvers are notified, and the PO cannot be edited or sent until one of them decides.

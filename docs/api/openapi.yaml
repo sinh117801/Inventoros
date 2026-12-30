@@ -538,7 +538,7 @@ paths:
               type: object
               required: [quantity]
               properties:
-                batch_number: { type: string, maxLength: 255, description: "Auto-generated if omitted." }
+                batch_number: { type: string, maxLength: 255, description: "Auto-generated if omitted (BATCH-YYYYMMDD-0001, ...). Unique on the product: a number the product already has is refused with 422; another product may use the same number." }
                 quantity: { type: integer, minimum: 0 }
                 manufactured_date: { type: string, format: date }
                 expiry_date: { type: string, format: date }
@@ -557,6 +557,26 @@ paths:
       responses:
         '200': { description: Batch }
         '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Batch Tracking]
+      summary: Rename a batch or change its notes
+      description: >-
+        Quantity and dates are not edited here. Labels already printed keep
+        the old number. Use this to rename batches that share a number on one
+        product before running `php artisan inventoros:batches:ensure-unique-index`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                batch_number: { type: string, maxLength: 255, description: "Unique on the product: a number another batch of the product has is refused with 422." }
+                notes: { type: string, nullable: true }
+      responses:
+        '200': { description: Updated }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
 
   /products/{product}/serials:
     parameters:
@@ -793,7 +813,7 @@ paths:
   /warehouses/{warehouse}:
     parameters:
       - { name: warehouse, in: path, required: true, schema: { type: integer } }
-    get: { tags: [Warehouses], summary: Show a warehouse, responses: { '200': { description: Warehouse }, '404': { $ref: '#/components/responses/NotFound' } } }
+    get: { tags: [Warehouses], summary: Show a warehouse, description: "`users` lists the assigned users' `id` and `name`, plus `email` when the user and token hold `view_users`.", responses: { '200': { description: Warehouse }, '404': { $ref: '#/components/responses/NotFound' } } }
     put:
       tags: [Warehouses]
       summary: Update a warehouse
@@ -864,6 +884,7 @@ paths:
     get:
       tags: [Orders]
       summary: List orders
+      description: "A user limited to some warehouses gets only orders bound to those warehouses and orders with no warehouse."
       parameters:
         - { name: search, in: query, schema: { type: string } }
         - { name: status, in: query, schema: { type: string, enum: [pending, processing, shipped, delivered, cancelled] } }
@@ -912,12 +933,15 @@ paths:
     get:
       tags: [Orders]
       summary: Show an order
+      description: "An order bound to a warehouse the user cannot access returns 403."
       responses:
         '200': { description: Order, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Order' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [Orders]
       summary: Update an order's metadata or status
+      description: "An order bound to a warehouse the user cannot access returns 403 and is not changed."
       requestBody:
         required: true
         content:
@@ -1086,7 +1110,7 @@ paths:
   /purchase-orders/{purchaseOrder}:
     parameters:
       - { name: purchaseOrder, in: path, required: true, schema: { type: integer } }
-    get: { tags: [Purchase Orders], summary: Show a purchase order, responses: { '200': { description: Purchase order }, '404': { $ref: '#/components/responses/NotFound' } } }
+    get: { tags: [Purchase Orders], summary: Show a purchase order, description: "`supplier` is the full supplier record only when the user and token hold `view_suppliers`; otherwise `id`, `name`, `code` and `currency`, plus `email` with `edit_purchase_orders`. `sent_to` is left out unless the user and token hold `view_suppliers` or `edit_purchase_orders`. The list returns suppliers and `sent_to` the same way.", responses: { '200': { description: Purchase order }, '404': { $ref: '#/components/responses/NotFound' } } }
     put:
       tags: [Purchase Orders]
       summary: Update a purchase order (only when editable)
@@ -1454,7 +1478,7 @@ paths:
     post:
       tags: [Order Payments]
       summary: Record a payment against an order
-      description: "Requires `record_payments`. Partial payments are fine. The order row is locked and what has been paid is re-summed inside the transaction. A payment above the balance due is rejected unless `allow_overpayment` is true (the order then becomes `overpaid`). Cancelled orders take no payments."
+      description: "Requires `record_payments`. Partial payments are fine. The order row is locked and what has been paid is re-summed inside the transaction. A payment above the balance due is rejected unless `allow_overpayment` is true (the order then becomes `overpaid`). Cancelled orders take no payments. The `order` in the response has `amount_paid`, `balance_due` and `payment_status` only when the user and token hold `view_payments`. 403 when the order is bound to a warehouse the user cannot access."
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: '#/components/schemas/OrderPaymentInput' } } }
@@ -1470,7 +1494,7 @@ paths:
     get:
       tags: [Shipments]
       summary: List an order's shipments, newest first
-      description: "Requires `view_shipments`."
+      description: "Requires `view_shipments`. A user limited to some warehouses gets only shipments from those warehouses."
       responses:
         '200': { description: Shipments, content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Shipment' } } } } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1491,7 +1515,7 @@ paths:
     get:
       tags: [Shipments]
       summary: List shipments
-      description: "Requires `view_shipments`."
+      description: "Requires `view_shipments`. A user limited to some warehouses gets only shipments from those warehouses."
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [pending, label_created, shipped, in_transit, delivered, exception, cancelled] } }
         - { name: order_id, in: query, schema: { type: integer } }
@@ -1507,7 +1531,7 @@ paths:
     get:
       tags: [Shipments]
       summary: Get a shipment
-      description: "Requires `view_shipments`."
+      description: "Requires `view_shipments`. 403 for a user limited to some warehouses when the shipment ships from another one, or from no warehouse."
       responses:
         '200': { description: Shipment, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Shipment' } } } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1580,7 +1604,7 @@ paths:
     post:
       tags: [Order Payments]
       summary: Record a refund given back to the customer
-      description: "Requires `record_payments`. A refund cannot exceed what is currently paid. Refunds are allowed on cancelled orders."
+      description: "Requires `record_payments`. A refund cannot exceed what is currently paid. Refunds are allowed on cancelled orders. The `order` in the response has the payment position only with `view_payments`. 403 when the order is bound to a warehouse the user cannot access."
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: '#/components/schemas/OrderPaymentInput' } } }
@@ -1597,7 +1621,7 @@ paths:
     post:
       tags: [Order Payments]
       summary: Void a payment or refund
-      description: "Requires `record_payments`. The row is kept, marked voided, and stops counting toward what was paid. A payment cannot be voided while refunds against it still stand. Voiding a refund that would leave the order paid more than its total needs `allow_overpayment`."
+      description: "Requires `record_payments`. Without `view_payments` (user and token) the response has the payment's `id` and `voided_at` and the order's `id` and `total` only. The row is kept, marked voided, and stops counting toward what was paid. A payment cannot be voided while refunds against it still stand. Voiding a refund that would leave the order paid more than its total needs `allow_overpayment`. 403 when the order is bound to a warehouse the user cannot access."
       requestBody:
         content:
           application/json:
@@ -1671,7 +1695,7 @@ paths:
     get:
       tags: [Customers]
       summary: List a customer's orders
-      description: "Requires both `view_customers` and `view_orders`."
+      description: "Requires both `view_customers` and `view_orders`. A user limited to some warehouses gets only orders bound to those warehouses and orders with no warehouse."
       parameters:
         - $ref: '#/components/parameters/PerPage'
         - $ref: '#/components/parameters/Page'
@@ -2689,7 +2713,7 @@ components:
         category_id: { type: integer }
         location_id: { type: integer }
         is_active: { type: boolean }
-        tracking_type: { type: string, enum: [none, batch, serial] }
+        tracking_type: { type: string, enum: [none, batch, serial], description: "On update: cannot change while the product has stock (its own or on a variant) or serial or batch records (422 on tracking_type). The current value is accepted; null is a 422." }
         verify_serial_scan: { type: string, enum: [required, optional], nullable: true, description: "For a serial-tracked product: whether Verify at the scan station asks for the serial (required, also when null) or also accepts the plain barcode (optional)." }
         metadata: { type: object, additionalProperties: true }
 

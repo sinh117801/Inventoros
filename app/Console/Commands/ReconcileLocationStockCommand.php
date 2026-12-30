@@ -61,7 +61,9 @@ class ReconcileLocationStockCommand extends Command
             );
 
             if ($this->option('fix')) {
-                $totalFixed += $service->reconcile((int) $orgId);
+                $skipped = [];
+                $totalFixed += $service->reconcile((int) $orgId, $skipped);
+                $this->reportSkipped($skipped);
             }
         }
 
@@ -78,5 +80,31 @@ class ReconcileLocationStockCommand extends Command
         }
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * @param  list<array{product: Product, reason: string}>  $skipped
+     */
+    private function reportSkipped(array $skipped): void
+    {
+        if ($skipped === []) {
+            return;
+        }
+
+        foreach ($skipped as $row) {
+            $this->warn("Skipped {$row['product']->sku}: {$row['reason']}");
+        }
+
+        // The hint fits a missing primary location and a product that failed
+        // (often an unusable one); an over-claim with nothing left to drain
+        // is not fixed by a primary location.
+        $needsLocation = array_filter(
+            $skipped,
+            fn (array $row): bool => $row['reason'] !== LocationStockReconciliationService::SKIPPED_NO_BIN_UNITS,
+        );
+
+        if ($needsLocation !== []) {
+            $this->line('Set a usable primary location on the product, then re-run.');
+        }
     }
 }

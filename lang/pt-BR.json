@@ -87,6 +87,8 @@
     "Category updated successfully.": "Atualização concluída: Categoria.",
     "Category deleted successfully.": "Exclusão concluída: Categoria.",
     "Product created successfully.": "Criação concluída: Produto.",
+    "Opening stock of :count has no serial records yet. Add the serial numbers on the product page; with strict tracked stock on, orders cannot use units that have none.": "O estoque inicial de :count ainda não tem registros de número de série. Adicione os números de série na página do produto; com o rastreamento estrito ativado, os pedidos não podem usar unidades sem registro.",
+    "Opening stock of :count has no batch records yet. Add the batches on the product page; with strict tracked stock on, orders cannot use units that have none.": "O estoque inicial de :count ainda não tem registros de lote. Adicione os lotes na página do produto; com o rastreamento estrito ativado, os pedidos não podem usar unidades sem registro.",
     "Product updated successfully.": "Atualização concluída: Produto.",
     "Product duplicated successfully.": "Duplicação concluída: Produto.",
     "Product deleted successfully.": "Exclusão concluída: Produto.",
@@ -334,6 +336,7 @@
     "This product holds stock of its own (on hand, in a location or reserved). Bring it to zero with a stock adjustment before selling it by variant.": "Este produto tem estoque próprio (disponível, em um local ou reservado). Zere-o com um ajuste de estoque antes de vendê-lo por variação.",
     "Variant :variant still holds stock (on hand, in a location or reserved). Bring it to zero with a stock adjustment before removing it or turning variants off.": "A variação :variant ainda tem estoque (disponível, em um local ou reservado). Zere-o com um ajuste de estoque antes de removê-la ou desativar as variações.",
     "This variant holds stock, so it cannot be deleted or deactivated. Move its stock or adjust it to zero first.": "Esta variação tem estoque, por isso não pode ser excluída nem desativada. Mova o estoque dela ou zere-o com um ajuste primeiro.",
+    "The tracking type cannot change while the product has stock or serial or batch records.": "O tipo de rastreamento não pode ser alterado enquanto o produto tiver estoque ou registros de números de série ou de lotes.",
     "Not enough free disk space to update safely: about :needed is needed and :free is free. Nothing was changed. Free up space (old backups in storage/app/backups, for example) and try again.": "Não há espaço livre em disco suficiente para atualizar com segurança: são necessários cerca de :needed e há :free livres. Nada foi alterado. Libere espaço (por exemplo, backups antigos em storage/app/backups) e tente novamente.",
     "Uploading, installing, updating or activating a plugin needs an administrator, because plugin code runs for every organization on this installation.": "Enviar, instalar, atualizar ou ativar um plugin exige um administrador, porque o código dos plugins é executado para todas as organizações desta instalação.",
     "plugin.json names the plugin \":declared\", but the package contains \":slug\". The folder name is the plugin's slug.": "O plugin.json indica o plugin \":declared\", mas o pacote contém \":slug\". O nome da pasta é o slug do plugin.",
@@ -361,5 +364,8 @@
     "uppercase letters, digits, spaces and - . $ / + % (up to 43)": "letras maiúsculas, dígitos, espaços e - . $ / + % (até 43)",
     "Choose an active product in this organization.": "Escolha um produto ativo desta organização.",
     "Choose an active variant belonging to this product.": "Escolha uma variante ativa deste produto.",
-    "A kit is sold without a variant.": "Um kit é vendido sem variante."
+    "A kit is sold without a variant.": "Um kit é vendido sem variante.",
+    "Invoice :number emailed to :to.": "Fatura :number enviada para :to.",
+    "Invoice :number emailed to the customer's address on file.": "Fatura :number enviada para o endereço cadastrado do cliente.",
+    "This address belongs to a member of your organization and cannot be a portal contact.": "Este endereço pertence a um membro da sua organização e não pode ser um contato do portal."
 }

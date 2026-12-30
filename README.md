@@ -70,7 +70,7 @@
   </tr>
 </table>
 
-## Several companies, one install
+## Several companies, one install (3PL Support)
 
 Run each company, or each client you hold stock for, as its own organization with its own stock, warehouses and settings. One account can work in several, with a different role and warehouses in each. Switch from the top bar, and add colleagues or invite people by email. [Organizations and members](docs/site/sections/organizations.md) covers setup, including who may create an organization.
 
@@ -252,10 +252,12 @@ Docker Compose, Coolify, cPanel and manual installs are in the [installation gui
 - [Plugin development](docs/PLUGIN_DEVELOPMENT.md) · [External file storage](docs/external-storage.md)
 - [Contributing](CONTRIBUTING.md) · [Community and support](docs/community.md) · [Security policy](SECURITY.md)
 
+## Alternatives
+
+Inventoros compared with [ShipHero](docs/alternatives/shiphero.md), [Fishbowl](docs/alternatives/fishbowl.md), [Cin7](docs/alternatives/cin7.md), [Zoho Inventory](docs/alternatives/zoho-inventory.md), [inFlow](docs/alternatives/inflow.md), [Sortly](docs/alternatives/sortly.md), [Katana](docs/alternatives/katana.md) and [Odoo Inventory](docs/alternatives/odoo-inventory.md). [How these pages are kept current](docs/alternatives/README.md).
+
 ## License
 
 Copyright (c) 2025-2026 Inventoros ([inventoros.com](https://inventoros.com)).
 
 Inventoros is free, open-source software licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). If you run a modified version of Inventoros as a network service, the AGPL requires you to offer your users the source code of that modified version.
-
-Releases up to and including v1.0.8 were published under the MIT license and remain available under those terms.

@@ -65,6 +65,12 @@ Routes are guarded by `api.permission:` middleware, one permission per verb (rea
 
 A request lacking the required permission returns `403 forbidden`.
 
+An order's `invoice_sent_to` is `null` when it is the linked customer record's address and the user and token do not hold `view_customers`. The response to `POST /orders/{id}/invoice/email` with a `to` always shows the address that was typed. The order's own `customer_email` is order data and always shows.
+
+A product embedded in another record (order, purchase order, stock adjustment, stock audit and transfer lines, a supplier's `products`) carries the full product record only when the user and the token both hold `view_products`. Otherwise it has `id`, `name` and `sku` (a line's `variant`: `id`, `title` and `sku`). GraphQL follows the same rule. So do the web pages for suppliers, purchase orders (including receiving), transfers, stock adjustments, returns and the stock movement report, for users without `view_products` (a supplier's page keeps its own terms for each product).
+
+A purchase order's `supplier` carries the supplier's full record only when the user and the token both hold `view_suppliers`. Otherwise it has `id`, `name`, `code` and `currency`, plus `email` when the user and token hold `edit_purchase_orders` (the permission that sends purchase orders). The purchase order pages follow the same rule. A purchase order's `sent_to`, normally the supplier's email, is left out under the same condition as that email.
+
 ## Rate limits
 
 - Default: 60 requests per minute per user (or per IP if anonymous), keyed across the entire `/api/v1/*` group. `POST /graphql` uses the same limiter.
@@ -111,11 +117,11 @@ Some errors come straight from the framework and carry only a `message`: a missi
 All paths are relative to `/api/v1`. See the OpenAPI spec for full schemas:
 
 - Auth: login / logout / user / token CRUD
-- Products: CRUD, plus nested options, variants, components, batches, serials. `verify_serial_scan` (`required`, `optional` or `null`, which means required) says whether Verify at the scan station asks for the serial of a serial-tracked product or also accepts its plain barcode (`optional`); any other value is a `422`. GraphQL `Product`, `createProduct` and `updateProduct` have it too
+- Products: CRUD, plus nested options, variants, components, batches, serials. `verify_serial_scan` (`required`, `optional` or `null`, which means required) says whether Verify at the scan station asks for the serial of a serial-tracked product or also accepts its plain barcode (`optional`); any other value is a `422`. GraphQL `Product`, `createProduct` and `updateProduct` have it too. An update cannot change `tracking_type` while the product has stock (its own or on a variant) or serial or batch records: that is a `422` on `tracking_type` (a GraphQL error), and so is `null`. Sending the current value again is accepted. `PUT /products/{p}/batches/{id}` renames a batch (`batch_number`, unique on the product) or changes its `notes`
 - Categories, Locations, Warehouses: CRUD
 - Orders: CRUD with line items; stock is decremented when the order is created. Plus `approve`, `reject` and `invoice/email`. Optional line and order discounts; totals are always computed on the server
 - Order fulfillment plan: `POST /orders/fulfillment-plan` (needs both `create_orders` and `view_products`) compares the warehouses the caller can access for an order before it is created. See below
-- Order payments: `GET /orders/{id}/payments` (`view_payments`), `POST /orders/{id}/payments`, `POST /orders/{id}/refunds` and `POST /orders/{id}/payments/{payment}/void` (`record_payments`)
+- Order payments: `GET /orders/{id}/payments` (`view_payments`), `POST /orders/{id}/payments`, `POST /orders/{id}/refunds` and `POST /orders/{id}/payments/{payment}/void` (`record_payments`). Payment changes on an order bound to a warehouse the caller cannot access return `403`
 - Customers: CRUD plus `GET /customers/{id}/orders`
 - Returns (RMA): list, show, create, then `approve`, `receive` (restocks), `complete` or `reject`
 - Stock Transfers: list, show, create, then `ship`, `complete` (moves stock between location bins) or `cancel`
@@ -135,7 +141,7 @@ All paths are relative to `/api/v1`. See the OpenAPI spec for full schemas:
 - Permission Sets: CRUD plus `GET /permission-sets/categories`
 - Saved Reports: CRUD plus `GET /reports/{id}/export`
 
-Users assigned to specific warehouses only see and act on locations, stock adjustments, stock audits, stock transfers (either end), returns (by where their goods are restocked) and purchase order receiving in those warehouses, over REST and GraphQL alike; anything else returns `403`. Admins and roles with `access_all_warehouses` are never restricted.
+Users assigned to specific warehouses only see and act on locations, stock adjustments, stock audits, stock transfers (either end), returns (by where their goods are restocked), shipments (by their ship-from warehouse), orders bound to a warehouse (orders with no warehouse stay visible) and purchase order receiving in those warehouses, over REST and GraphQL alike; anything else returns `403`. Admins and roles with `access_all_warehouses` are never restricted.
 
 ### Organization members and invitations
 
@@ -200,7 +206,7 @@ curl -X POST "${APP_URL}/api/v1/orders/1234/payments" \
   -d '{ "amount": 50.00, "method": "card", "reference": "ch_123" }'
 ```
 
-`method` is one of `cash`, `card`, `bank_transfer`, `cheque`, `other`. The order then reports `amount_paid`, `balance_due` and `payment_status` (`unpaid`, `partial`, `paid`, `overpaid`, `refunded`, or `untracked` for orders from before payment tracking that have no payments yet), visible to tokens with `view_payments`. Refunds cannot exceed what was paid. Payments are never edited or deleted, only voided, and each change fires a `payment.recorded` or `payment.voided` webhook.
+`method` is one of `cash`, `card`, `bank_transfer`, `cheque`, `other`. The order then reports `amount_paid`, `balance_due` and `payment_status` (`unpaid`, `partial`, `paid`, `overpaid`, `refunded`, or `untracked` for orders from before payment tracking that have no payments yet), visible to tokens with `view_payments`. The responses to recording, refunding and voiding include that position (and, for a void, the voided row) only when the user and token also hold `view_payments`; otherwise the order is `id` and `total` and a void returns the payment's `id` and `voided_at`. Refunds cannot exceed what was paid. Payments are never edited or deleted, only voided, and each change fires a `payment.recorded` or `payment.voided` webhook.
 
 ### Adjust stock
 

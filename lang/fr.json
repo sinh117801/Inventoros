@@ -87,6 +87,8 @@
     "Category updated successfully.": "Mise à jour effectuée: Catégorie.",
     "Category deleted successfully.": "Suppression effectuée: Catégorie.",
     "Product created successfully.": "Création effectuée: Produit.",
+    "Opening stock of :count has no serial records yet. Add the serial numbers on the product page; with strict tracked stock on, orders cannot use units that have none.": "Le stock initial de :count n'a pas encore d'enregistrements de numéro de série. Ajoutez les numéros de série sur la page du produit ; avec le suivi strict activé, les commandes ne peuvent pas utiliser les unités qui n'en ont pas.",
+    "Opening stock of :count has no batch records yet. Add the batches on the product page; with strict tracked stock on, orders cannot use units that have none.": "Le stock initial de :count n'a pas encore d'enregistrements de lot. Ajoutez les lots sur la page du produit ; avec le suivi strict activé, les commandes ne peuvent pas utiliser les unités qui n'en ont pas.",
     "Product updated successfully.": "Mise à jour effectuée: Produit.",
     "Product duplicated successfully.": "Duplication effectuée: Produit.",
     "Product deleted successfully.": "Suppression effectuée: Produit.",
@@ -334,6 +336,7 @@
     "This product holds stock of its own (on hand, in a location or reserved). Bring it to zero with a stock adjustment before selling it by variant.": "Ce produit a son propre stock (en stock, dans un emplacement ou réservé). Ramenez-le à zéro par un ajustement de stock avant de le vendre par variante.",
     "Variant :variant still holds stock (on hand, in a location or reserved). Bring it to zero with a stock adjustment before removing it or turning variants off.": "La variante :variant a encore du stock (en stock, dans un emplacement ou réservé). Ramenez-le à zéro par un ajustement de stock avant de la retirer ou de désactiver les variantes.",
     "This variant holds stock, so it cannot be deleted or deactivated. Move its stock or adjust it to zero first.": "Cette variante a du stock, elle ne peut donc être ni supprimée ni désactivée. Déplacez son stock ou ramenez-le à zéro par un ajustement d'abord.",
+    "The tracking type cannot change while the product has stock or serial or batch records.": "Le type de suivi ne peut pas être modifié tant que le produit a du stock ou des enregistrements de numéros de série ou de lots.",
     "Not enough free disk space to update safely: about :needed is needed and :free is free. Nothing was changed. Free up space (old backups in storage/app/backups, for example) and try again.": "Espace disque libre insuffisant pour effectuer la mise à jour en toute sécurité : environ :needed sont nécessaires et :free sont libres. Rien n'a été modifié. Libérez de l'espace (par exemple les anciennes sauvegardes dans storage/app/backups) et réessayez.",
     "Uploading, installing, updating or activating a plugin needs an administrator, because plugin code runs for every organization on this installation.": "Le téléversement, l’installation, la mise à jour ou l’activation d’un plugin nécessite un administrateur, car le code des plugins s’exécute pour toutes les organisations de cette installation.",
     "plugin.json names the plugin \":declared\", but the package contains \":slug\". The folder name is the plugin's slug.": "plugin.json indique le plugin « :declared », mais le paquet contient « :slug ». Le nom du dossier est le slug du plugin.",
@@ -361,5 +364,8 @@
     "uppercase letters, digits, spaces and - . $ / + % (up to 43)": "lettres majuscules, chiffres, espaces et - . $ / + % (43 au maximum)",
     "Choose an active product in this organization.": "Choisissez un produit actif de cette organisation.",
     "Choose an active variant belonging to this product.": "Choisissez une variante active de ce produit.",
-    "A kit is sold without a variant.": "Un kit se vend sans variante."
+    "A kit is sold without a variant.": "Un kit se vend sans variante.",
+    "Invoice :number emailed to :to.": "Facture :number envoyée à :to.",
+    "Invoice :number emailed to the customer's address on file.": "Facture :number envoyée à l'adresse enregistrée du client.",
+    "This address belongs to a member of your organization and cannot be a portal contact.": "Cette adresse appartient à un membre de votre organisation et ne peut pas être un contact du portail."
 }

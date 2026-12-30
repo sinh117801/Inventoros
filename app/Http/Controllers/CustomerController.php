@@ -7,7 +7,10 @@ namespace App\Http\Controllers;
 use App\Domains\Organizations\Enums\Permission;
 use App\Domains\Sales\Models\Customer;
 use App\Domains\Sales\Models\CustomerContact;
-use App\Domains\Sales\Support\PaymentVisibility;
+use App\Domains\Sales\Models\Order;
+use App\Domains\Sales\Support\CustomerForm;
+use App\Domains\Sales\Support\OrderVisibility;
+use App\Domains\Stock\Services\WarehouseAccessService;
 use App\Http\Requests\Customer\StoreCustomerRequest;
 use App\Http\Requests\Customer\UpdateCustomerRequest;
 use Illuminate\Http\JsonResponse;
@@ -71,7 +74,7 @@ class CustomerController extends Controller
      */
     public function store(StoreCustomerRequest $request)
     {
-        $validated = \App\Domains\Sales\Support\CustomerForm::payload($request->validated(), $request);
+        $validated = CustomerForm::payload($request->validated(), $request);
 
         $validated['organization_id'] = $request->user()->organization_id;
         $validated['is_active'] = $validated['is_active'] ?? true;
@@ -101,15 +104,24 @@ class CustomerController extends Controller
             abort(404);
         }
 
-        // Newest first: the page lists the most recent orders.
-        $customer->load(['orders' => fn ($query) => $query->latest('order_date')->latest('id')]);
-        PaymentVisibility::hideOnOrders($request->user(), $customer->orders);
+        // Newest first: the page lists the most recent orders. Only for
+        // users who may view orders, only orders of their warehouses (and
+        // those with none), and only what the list shows.
+        $orders = OrderVisibility::allows($request->user())
+            ? $customer->orders()->tap(fn ($query) => app(WarehouseAccessService::class)->scopeOrders($query, $request->user()))
+                ->latest('order_date')->latest('id')
+                ->get(['id', 'order_number', 'order_date', 'created_at', 'status', 'total', 'currency'])
+                ->map(fn (Order $order) => $order->only(['id', 'order_number', 'order_date', 'created_at', 'status', 'total', 'currency']))
+            : null;
 
-        $organization = $customer->organization;
+        // Read without setting the relation: the organization record
+        // (approval thresholds, the marketplace account) is not this page's.
+        $organization = $customer->organization()->first();
 
         return Inertia::render('Customers/Show', [
             'pluginComponents' => plugin_slots('customers.show', ['header', 'actions', 'business-details', 'footer']),
             'customer' => $customer,
+            'orders' => $orders,
             'contacts' => $customer->contacts()
                 ->orderBy('id')
                 ->get()
@@ -164,7 +176,7 @@ class CustomerController extends Controller
             abort(404);
         }
 
-        $validated = \App\Domains\Sales\Support\CustomerForm::payload($request->validated(), $request, $customer);
+        $validated = CustomerForm::payload($request->validated(), $request, $customer);
 
         $customer->update($validated);
 

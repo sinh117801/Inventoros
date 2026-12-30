@@ -28,22 +28,28 @@ The organization setting is "Restrict users to their assigned warehouses" on the
 
 For a restricted user:
 
-- **Locations**: lists show only locations in their warehouses; creating, editing or deleting a location outside them is refused. A location with no warehouse is outside every assignment.
-- **Stock adjustments**: must name a location in their warehouses (an adjustment without a location changes the organization-wide total). History shows only adjustments made at their locations. GraphQL `createStockAdjustment` and the MCP `adjust_stock` tool accept `location_id` for this.
+- **Locations**: lists show only locations in their warehouses; creating, editing or deleting a location outside them is refused. A location with no warehouse is outside every assignment. The same goes for location QR labels (printing one outside their warehouses is refused, bulk printing leaves those out), the location filters on the products and import/export pages, the location choices on the product forms (editing keeps the product's current location listed), and the dashboard's location count.
+- **Stock adjustments**: must name a location in their warehouses (an adjustment without a location changes the organization-wide total). History, and the dashboard's stock movement chart, show only adjustments made at their locations. GraphQL `createStockAdjustment` and the MCP `adjust_stock` tool accept `location_id` for this.
 - **Movement reports**: fixed pages, summaries, exports and custom reports use the viewing user's warehouse scope. Scheduled attachments use the owner's scope and are delivered only to recipients who can access every warehouse in that scope. An organization-wide attachment is not sent to a warehouse-restricted recipient.
 - **Transfers**: visible and actionable when either end is in their warehouses; stock can only be sent from a location they can access (sending to another warehouse is allowed).
 - **Stock audits**: only audits of a location in their warehouses; whole-organization audits (no location) are hidden and cannot be created.
 - **Purchase order receiving**: goods are booked into each product's primary location, so a line can only be received when that location is in their warehouses.
 - **Returns (RMA)**: a return belongs to the warehouses its goods go back to, which is the primary location of each line's product (where receiving the return restocks). A return is visible and can be approved, completed or rejected when any of its lines comes back to their warehouses; raising a return, or receiving one, needs every restocked line to land in their warehouses. The originating order is not used, because orders carry no location.
+- **Shipments**: a shipment belongs to its ship-from warehouse. Creating one, buying or voiding its label, marking it shipped and downloading the label need that warehouse. Over REST (`GET /shipments`, `GET /shipments/{id}`, `GET /orders/{id}/shipments`), GraphQL (`shipments`, `Order.shipments`) and MCP (`list_shipments`), lists show only shipments from their warehouses and reading another one returns 403. A shipment with no warehouse is outside every assignment. The order page lists only the order's shipments from their warehouses, and offers only their warehouses to ship from.
+- **Orders**: an order bound to a warehouse is visible only with access to that warehouse; an order with no warehouse is visible to everyone who may see orders. This is the rule approving, rejecting, cancelling and editing an order already applied. It covers the order list, the order and edit pages, the invoice (download, preview, email), the order exports, the orders on a customer's page, the dashboard's recent orders, global search, and over REST (`GET /orders`, `GET /orders/{id}`, `GET /orders/{id}/payments`, `GET /customers/{id}/orders`, `POST /orders/{id}/invoice/email`), GraphQL (`orders`, `order`) and MCP (`list_orders`, `get_order`, `email_order_invoice`, the recent orders resource). Updating such an order over REST (`PUT /orders/{id}`) or GraphQL (`updateOrder`) is refused too, even when only its details or status would change. So are payment changes on it: recording a payment or refund and voiding one, on the order page, over REST (`POST /orders/{id}/payments`, `POST /orders/{id}/refunds`, `POST /orders/{id}/payments/{payment}/void`) and MCP (`record_payment`). Marking pre-tracking orders paid only settles orders the user can see. Dashboard and report totals are not narrowed by it.
 - **Products**: the catalogue stays visible, but the per-location stock breakdown and per-warehouse levels show only their warehouses.
 
 Denied requests return 403 (web and REST), an error (GraphQL), or a tool error (MCP).
 
 ## Assigning users and the default warehouse
 
-The warehouse edit page has a **User access** section (`manage_warehouse_users`) that saves through `POST /warehouses/{warehouse}/users`. Users who are never restricted (admins, `access_all_warehouses`) are labelled "All warehouses". Saving an empty list removes every assignment.
+The warehouse edit page has a **User access** section (`manage_warehouse_users`) that saves through `POST /warehouses/{warehouse}/users`. Users who are never restricted (admins, `access_all_warehouses`) are labelled "All warehouses". Saving an empty list removes every assignment. The member list is sent only to users who hold `manage_warehouse_users`. The warehouse page (and `GET /api/v1/warehouses/{id}`) names the assigned users; their email addresses need `view_users`.
 
 The warehouse page and the warehouse list have **Make default** (`edit_warehouses`). The default warehouse is preselected for new orders.
+
+## Transfers and the primary location
+
+Completing a transfer changes a product's primary location only when the transfer leaves none of the product there: the source was the primary location and its bin is now empty. The primary location then becomes the destination. A partial transfer, a transfer from any other location and a variant line leave it unchanged. Receipts, returns and work order output are booked into the primary location by default.
 
 ## Per-warehouse reorder points
 

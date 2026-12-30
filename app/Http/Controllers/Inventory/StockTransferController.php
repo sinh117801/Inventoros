@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Inventory;
 
 use App\Domains\Approvals\Services\ApprovalService;
 use App\Domains\Catalog\Models\Product;
+use App\Domains\Catalog\Support\ProductVisibility;
 use App\Domains\Platform\Exceptions\BusinessRuleException;
 use App\Domains\Stock\Models\ProductLocation;
 use App\Domains\Stock\Models\StockTransfer;
@@ -42,7 +43,7 @@ class StockTransferController extends Controller
         $organizationId = $request->user()->organization_id;
         $activeWarehouseId = session('active_warehouse_id');
 
-        $query = StockTransfer::with(['fromLocation', 'toLocation', 'fromWarehouse', 'toWarehouse', 'transferredBy', 'items'])
+        $query = StockTransfer::with(['fromLocation', 'toLocation', 'fromWarehouse', 'toWarehouse', 'transferredBy:id,name', 'items'])
             ->forOrganization($organizationId)
             ->tap(fn ($q) => $this->warehouseAccess->scopeByAnyLocation($q, $request->user(), ['from_location_id', 'to_location_id']))
             ->when($activeWarehouseId, function ($query, $warehouseId) {
@@ -98,7 +99,16 @@ class StockTransferController extends Controller
             ->active()
             ->orderBy('name')
             ->with('activeVariants:id,product_id,title,sku,barcode,stock')
-            ->get(['id', 'name', 'sku', 'barcode', 'stock', 'has_variants']);
+            ->select(['id', 'name', 'sku', 'barcode', 'stock', 'has_variants'])
+            ->withExists('variants')
+            ->get();
+
+        // has_variants here means "sold by variant": flagged and with at
+        // least one variant that is not deleted (Product::stocksOnVariants()).
+        // A flagged product with no variant moves on its own stock.
+        $products->each(fn (Product $product) => $product
+            ->setAttribute('has_variants', (bool) $product->has_variants && (bool) $product->variants_exists)
+            ->makeHidden('variants_exists'));
 
         // A suggested transfer (from the order fulfillment plan) opens the
         // form filled in; the source must still be one the user can send from.
@@ -178,7 +188,10 @@ class StockTransferController extends Controller
 
         $this->warehouseAccess->authorizeAnyLocation($request->user(), [$stockTransfer->from_location_id, $stockTransfer->to_location_id]);
 
-        $stockTransfer->load(['fromLocation', 'toLocation', 'transferredBy', 'completer', 'items.product', 'items.variant', 'approver']);
+        $stockTransfer->load(['fromLocation', 'toLocation', 'transferredBy:id,name', 'completer:id,name', 'items.product', 'items.variant', 'approver:id,name']);
+        // Without view_products, each line's product and variant are named only.
+        ProductVisibility::narrowModels($request->user(), $stockTransfer->items->pluck('product'));
+        ProductVisibility::narrowModels($request->user(), $stockTransfer->items->pluck('variant'));
 
         return Inertia::render('StockTransfers/Show', [
             'pluginComponents' => plugin_slots('stock-transfers.show', ['header', 'actions', 'footer']),

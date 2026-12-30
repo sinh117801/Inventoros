@@ -210,8 +210,6 @@ final class InterCompanyTransferService
             'notes' => $notes,
         ]);
 
-        $createdLots = [];
-
         foreach ($lines as $position => $line) {
             $out = $this->context->run($from, fn () => $this->adjust(
                 $products[$line['from_product_id']],
@@ -257,8 +255,8 @@ final class InterCompanyTransferService
                 $this->moveSerial($record, $line, $k, $sourceSerial, $revived, $from, $to);
             }
 
-            foreach ($units['batches'][$position] ?? [] as [$sourceBatch, $quantity, $destinationBatch]) {
-                $this->moveBatch($record, $line, $sourceBatch, $quantity, $destinationBatch, $createdLots, $from, $to, $transfer, $names[$from]);
+            foreach ($units['batches'][$position] ?? [] as $k => [$sourceBatch, $quantity, $destinationBatch]) {
+                $this->moveBatch($record, $line, $k, $sourceBatch, $quantity, $destinationBatch, $from, $to, $transfer, $names[$from]);
             }
         }
 
@@ -327,35 +325,53 @@ final class InterCompanyTransferService
     }
 
     /**
+     * The destination lot is the one resolveUnits() matched, else a lot this
+     * transfer already created that the database counts as the same number,
+     * else a new lot. The database decides lot identity, as the unique index
+     * does: a case- or accent-insensitive collation matches numbers that
+     * differ in PHP.
+     *
      * @param  array<string, mixed>  $line
-     * @param  array<string, ProductBatch>  $createdLots  destination lots created by this transfer, by product, lot and expiry
      */
-    private function moveBatch(InterCompanyTransferLine $record, array $line, ProductBatch $sourceBatch, int $quantity, ?ProductBatch $destinationBatch, array &$createdLots, int $from, int $to, InterCompanyTransfer $transfer, string $fromName): void
+    private function moveBatch(InterCompanyTransferLine $record, array $line, int $k, ProductBatch $sourceBatch, int $quantity, ?ProductBatch $destinationBatch, int $from, int $to, InterCompanyTransfer $transfer, string $fromName): void
     {
         $this->context->run($from, fn () => $sourceBatch->decrement('quantity', $quantity));
 
-        $key = $line['to_product_id'].'|'.$sourceBatch->batch_number.'|'.$sourceBatch->expiry_date?->toDateString();
-        $destinationBatch ??= $createdLots[$key] ?? null;
+        $field = "lines.{$line['index']}.batches.{$k}.batch_id";
 
-        $destinationBatch = $this->context->run($to, function () use ($destinationBatch, $sourceBatch, $quantity, $line, $to, $transfer, $fromName): ProductBatch {
+        $destinationBatch = $this->context->run($to, function () use ($destinationBatch, $sourceBatch, $quantity, $line, $to, $transfer, $fromName, $field): ProductBatch {
+            if ($destinationBatch === null) {
+                $expiry = $sourceBatch->expiry_date?->toDateString();
+                $sameLot = $this->destinationLots($to, $line['to_product_id'], $sourceBatch->batch_number);
+                $destinationBatch = $sameLot->first(fn (ProductBatch $b) => $b->expiry_date?->toDateString() === $expiry);
+
+                if ($destinationBatch === null && $sameLot->isNotEmpty()) {
+                    throw ValidationException::withMessages([$field => "Lot {$sourceBatch->batch_number} arrives on the destination product with two expiry dates."]);
+                }
+            }
+
             if ($destinationBatch !== null) {
                 $destinationBatch->increment('quantity', $quantity);
 
                 return $destinationBatch;
             }
 
-            return ProductBatch::withoutGlobalScopes()->create([
-                'organization_id' => $to,
-                'product_id' => $line['to_product_id'],
-                'batch_number' => $sourceBatch->batch_number,
-                'quantity' => $quantity,
-                'manufactured_date' => $sourceBatch->manufactured_date,
-                'expiry_date' => $sourceBatch->expiry_date,
-                'notes' => "Received from {$fromName} by inter-company transfer {$transfer->reference}",
-            ]);
+            try {
+                return ProductBatch::withoutGlobalScopes()->create([
+                    'organization_id' => $to,
+                    'product_id' => $line['to_product_id'],
+                    'batch_number' => $sourceBatch->batch_number,
+                    'quantity' => $quantity,
+                    'manufactured_date' => $sourceBatch->manufactured_date,
+                    'expiry_date' => $sourceBatch->expiry_date,
+                    'notes' => "Received from {$fromName} by inter-company transfer {$transfer->reference}",
+                ]);
+            } catch (UniqueConstraintViolationException) {
+                // A lot the lookups did not see: a concurrent insert. The
+                // enclosing transaction rolls back.
+                throw ValidationException::withMessages([$field => "Lot {$sourceBatch->batch_number} was just added to the destination product. Try the transfer again."]);
+            }
         });
-
-        $createdLots[$key] = $destinationBatch;
 
         InterCompanyTransferBatch::query()->create([
             'inter_company_transfer_line_id' => $record->id,
@@ -366,6 +382,25 @@ final class InterCompanyTransferService
             'from_batch_id' => $sourceBatch->id,
             'to_batch_id' => $destinationBatch->id,
         ]);
+    }
+
+    /**
+     * The destination product's lots the database counts as this number, in
+     * id order. Compared in SQL, not PHP, as WorkOrderService::receiveBatch
+     * and the unique index compare: under a case- or accent-insensitive
+     * collation, LOT-A and lot-a are one lot. The rows are already locked by
+     * resolveUnits() or were inserted by this transaction.
+     *
+     * @return Collection<int, ProductBatch>
+     */
+    private function destinationLots(int $to, int $productId, string $number): Collection
+    {
+        return ProductBatch::withoutGlobalScopes()
+            ->where('organization_id', $to)
+            ->where('product_id', $productId)
+            ->where('batch_number', $number)
+            ->orderBy('id')
+            ->get();
     }
 
     /**
@@ -443,6 +478,10 @@ final class InterCompanyTransferService
                 ->get();
             $byId = $batches->keyBy('id');
             $demand = [];
+            // Lots this transfer creates on a destination product, with their
+            // expiry: a lot number names one lot of a product, so the same
+            // number from two source batches must agree on the date.
+            $arriving = [];
 
             foreach ($lines as $position => $line) {
                 foreach ($line['batches'] ?? [] as $k => ['batch_id' => $batchId, 'quantity' => $quantity]) {
@@ -454,13 +493,21 @@ final class InterCompanyTransferService
                     }
 
                     $expiry = $batch->expiry_date?->toDateString();
-                    $sameLot = $batches->filter(fn (ProductBatch $b) => (int) $b->organization_id === $to
-                        && (int) $b->product_id === $line['to_product_id']
-                        && $b->batch_number === $batch->batch_number);
+                    $sameLot = $this->destinationLots($to, $line['to_product_id'], $batch->batch_number);
                     $match = $sameLot->first(fn (ProductBatch $b) => $b->expiry_date?->toDateString() === $expiry);
 
                     if ($match === null && $sameLot->isNotEmpty()) {
                         throw ValidationException::withMessages([$field => "Lot {$batch->batch_number} already exists on the destination product with another expiry date."]);
+                    }
+
+                    if ($match === null) {
+                        $lot = $line['to_product_id'].'|'.$batch->batch_number;
+
+                        if (array_key_exists($lot, $arriving) && $arriving[$lot] !== $expiry) {
+                            throw ValidationException::withMessages([$field => "Lot {$batch->batch_number} arrives on the destination product with two expiry dates."]);
+                        }
+
+                        $arriving[$lot] = $expiry;
                     }
 
                     $demand[$batchId] = ($demand[$batchId] ?? 0) + $quantity;
@@ -549,7 +596,7 @@ final class InterCompanyTransferService
                 $destinationComponent = $products[$destinationBom[$sku][0]];
 
                 foreach (['from' => $component, 'to' => $destinationComponent] as $side => $product) {
-                    if ($this->trackingType($product) !== TrackingType::NONE || $product->isKit() || $product->has_variants) {
+                    if ($this->trackingType($product) !== TrackingType::NONE || $product->isKit() || $product->stocksOnVariants()) {
                         throw ValidationException::withMessages(["lines.{$index}.{$side}_product_id" => "Kit component {$sku} is tracked, sold by variant or a kit itself: transfer it as its own line."]);
                     }
                 }

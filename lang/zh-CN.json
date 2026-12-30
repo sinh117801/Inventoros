@@ -87,6 +87,8 @@
     "Category updated successfully.": "已更新：分类。",
     "Category deleted successfully.": "已删除：分类。",
     "Product created successfully.": "已创建：产品。",
+    "Opening stock of :count has no serial records yet. Add the serial numbers on the product page; with strict tracked stock on, orders cannot use units that have none.": "期初库存 :count 件尚无序列号记录。请在产品页面添加序列号；开启严格库存跟踪时，订单无法使用没有记录的库存。",
+    "Opening stock of :count has no batch records yet. Add the batches on the product page; with strict tracked stock on, orders cannot use units that have none.": "期初库存 :count 件尚无批次记录。请在产品页面添加批次；开启严格库存跟踪时，订单无法使用没有记录的库存。",
     "Product updated successfully.": "已更新：产品。",
     "Product duplicated successfully.": "已复制：产品。",
     "Product deleted successfully.": "已删除：产品。",
@@ -334,6 +336,7 @@
     "This product holds stock of its own (on hand, in a location or reserved). Bring it to zero with a stock adjustment before selling it by variant.": "此产品自身仍有库存（在手、在库位中或已预留）。按变体销售之前，请先通过库存调整将其清零。",
     "Variant :variant still holds stock (on hand, in a location or reserved). Bring it to zero with a stock adjustment before removing it or turning variants off.": "变体 :variant 仍有库存（在手、在库位中或已预留）。删除该变体或关闭变体之前，请先通过库存调整将其清零。",
     "This variant holds stock, so it cannot be deleted or deactivated. Move its stock or adjust it to zero first.": "此变体仍有库存，因此无法删除或停用。请先移走其库存，或通过库存调整将其清零。",
+    "The tracking type cannot change while the product has stock or serial or batch records.": "产品有库存或序列号、批次记录时，无法更改跟踪方式。",
     "Not enough free disk space to update safely: about :needed is needed and :free is free. Nothing was changed. Free up space (old backups in storage/app/backups, for example) and try again.": "可用磁盘空间不足，无法安全更新：大约需要 :needed，当前可用 :free。未做任何更改。请释放空间（例如删除 storage/app/backups 中的旧备份）后重试。",
     "Uploading, installing, updating or activating a plugin needs an administrator, because plugin code runs for every organization on this installation.": "上传、安装、更新或启用插件需要管理员权限，因为插件代码会在此安装中的每个组织中运行。",
     "plugin.json names the plugin \":declared\", but the package contains \":slug\". The folder name is the plugin's slug.": "plugin.json 中的插件名为“:declared”，但安装包中包含的是“:slug”。文件夹名称即插件的 slug。",
@@ -361,5 +364,8 @@
     "uppercase letters, digits, spaces and - . $ / + % (up to 43)": "大写字母、数字、空格以及 - . $ / + %（最多 43 个）",
     "Choose an active product in this organization.": "请选择本组织中的启用商品。",
     "Choose an active variant belonging to this product.": "请选择属于该商品的启用变体。",
-    "A kit is sold without a variant.": "套件不按变体销售。"
+    "A kit is sold without a variant.": "套件不按变体销售。",
+    "Invoice :number emailed to :to.": "发票 :number 已发送至 :to。",
+    "Invoice :number emailed to the customer's address on file.": "发票 :number 已发送至客户登记的地址。",
+    "This address belongs to a member of your organization and cannot be a portal contact.": "此地址属于您组织的成员，不能作为门户联系人。"
 }

@@ -8,10 +8,12 @@ use App\Domains\Approvals\Exceptions\ApprovalException;
 use App\Domains\Approvals\Services\ApprovalService;
 use App\Domains\Catalog\Models\Product;
 use App\Domains\Catalog\Models\ProductVariant;
+use App\Domains\Catalog\Support\ProductVisibility;
 use App\Domains\Currency\Models\ExchangeRateSetting;
 use App\Domains\Currency\Services\ExchangeRateService;
 use App\Domains\Documents\Exceptions\DocumentEmailException;
 use App\Domains\Organizations\Models\Organization;
+use App\Domains\Organizations\Models\User;
 use App\Domains\Organizations\Support\OrganizationCalendar;
 use App\Domains\Platform\Exceptions\BusinessRuleException;
 use App\Domains\Platform\Exceptions\InvalidStateException;
@@ -21,6 +23,7 @@ use App\Domains\Purchasing\Models\Supplier;
 use App\Domains\Purchasing\Services\PurchaseOrderEmailService;
 use App\Domains\Purchasing\Services\PurchaseOrderExchangeRates;
 use App\Domains\Purchasing\Services\PurchaseOrderService;
+use App\Domains\Purchasing\Support\SupplierVisibility;
 use App\Domains\Stock\Models\ProductLocation;
 use App\Domains\Stock\Services\WarehouseAccessService;
 use App\Http\Controllers\Controller;
@@ -52,7 +55,7 @@ class PurchaseOrderController extends Controller
     {
         $organizationId = $request->user()->organization_id;
 
-        $purchaseOrders = PurchaseOrder::with(['supplier', 'creator'])
+        $purchaseOrders = PurchaseOrder::with(['supplier', 'creator:id,name'])
             ->withCount('items')
             ->forOrganization($organizationId)
             ->when($request->input('search'), function ($query, $search) {
@@ -69,6 +72,9 @@ class PurchaseOrderController extends Controller
             ->latest('id')
             ->paginate(15)
             ->withQueryString();
+        // The list shows each supplier's name; its details need view_suppliers.
+        SupplierVisibility::narrowForPurchaseOrders($request->user(), $purchaseOrders->getCollection()->pluck('supplier'));
+        SupplierVisibility::hideRecipientOnPurchaseOrders($request->user(), $purchaseOrders->getCollection());
 
         $suppliers = Supplier::forOrganization($organizationId)
             ->where('is_active', true)
@@ -104,7 +110,7 @@ class PurchaseOrderController extends Controller
 
         $suppliers = Supplier::forOrganization($organizationId)
             ->where('is_active', true)
-            ->get(['id', 'name', 'currency', 'payment_terms']);
+            ->get(['id', 'name', 'currency']);
 
         $products = $this->formProducts($organizationId);
 
@@ -146,7 +152,13 @@ class PurchaseOrderController extends Controller
             abort(403, 'Unauthorized action.');
         }
 
-        $purchaseOrder->load(['supplier', 'creator', 'items.product', 'items.variant', 'items.receivingLocation.warehouse', 'approver', 'approvalRequester', 'exchangeRateSetter:id,name']);
+        $purchaseOrder->load(['supplier', 'creator:id,name', 'items.product', 'items.variant', 'items.receivingLocation.warehouse', 'approver:id,name', 'approvalRequester:id,name', 'exchangeRateSetter:id,name']);
+        $this->narrowLineProducts($request->user(), $purchaseOrder);
+        // The page names the supplier; the send dialog starts from its email,
+        // so users who may send purchase orders keep that too. Everything
+        // else about the supplier needs view_suppliers.
+        SupplierVisibility::narrowForPurchaseOrders($request->user(), $purchaseOrder->supplier, withEmail: true);
+        SupplierVisibility::hideRecipientOnPurchaseOrders($request->user(), $purchaseOrder);
 
         return Inertia::render('PurchaseOrders/Show', [
             'purchaseOrder' => $purchaseOrder,
@@ -195,7 +207,7 @@ class PurchaseOrderController extends Controller
 
         $suppliers = Supplier::forOrganization($organizationId)
             ->where('is_active', true)
-            ->get(['id', 'name', 'currency', 'payment_terms']);
+            ->get(['id', 'name', 'currency']);
 
         $purchaseOrder->load(['items.variant', 'items.receivingLocation.warehouse', 'exchangeRateSetter:id,name']);
 
@@ -307,6 +319,9 @@ class PurchaseOrderController extends Controller
         }
 
         $purchaseOrder->load(['supplier', 'items.product', 'items.variant', 'items.receivingLocation.warehouse']);
+        $this->narrowLineProducts($request->user(), $purchaseOrder);
+        SupplierVisibility::narrowForPurchaseOrders($request->user(), $purchaseOrder->supplier);
+        SupplierVisibility::hideRecipientOnPurchaseOrders($request->user(), $purchaseOrder);
 
         $locations = ProductLocation::forOrganization((int) $purchaseOrder->organization_id)->active()
             ->where(fn ($query) => $query->whereNull('warehouse_id')->orWhereHas('warehouse', fn ($warehouses) => $warehouses
@@ -568,7 +583,9 @@ class PurchaseOrderController extends Controller
                 }),
             ])
             ->orderBy('name')
-            ->get(['id', 'organization_id', 'name', 'sku', 'barcode', 'price', 'purchase_price', 'currency', 'tax_rate', 'stock', 'has_variants', 'category_id', 'location_id'])
+            ->select(['id', 'organization_id', 'name', 'sku', 'barcode', 'price', 'purchase_price', 'currency', 'tax_rate', 'stock', 'has_variants', 'category_id', 'location_id'])
+            ->withExists('variants')
+            ->get()
             ->map(fn (Product $product) => [
                 'id' => $product->id,
                 'name' => $product->name,
@@ -592,8 +609,11 @@ class PurchaseOrderController extends Controller
                         'cost_currency' => ProductSupplier::costCurrencyOf($supplier),
                         'supplier_sku' => $supplier->pivot->supplier_sku,
                     ])->values()->all(),
-                'has_variants' => (bool) $product->has_variants,
-                'variants' => $product->has_variants
+                // Bought by variant: flagged and with a variant that is not
+                // deleted (Product::stocksOnVariants()). A flagged product
+                // with no variant is bought by the product.
+                'has_variants' => (bool) $product->has_variants && (bool) $product->variants_exists,
+                'variants' => $product->has_variants && $product->variants_exists
                     ? $product->variants->map(fn (ProductVariant $variant) => [
                         'id' => $variant->id,
                         'title' => $variant->title,
@@ -607,5 +627,14 @@ class PurchaseOrderController extends Controller
             ])
             ->values()
             ->all();
+    }
+
+    /**
+     * Without view_products, each line's product and variant are named only.
+     */
+    private function narrowLineProducts(?User $user, PurchaseOrder $purchaseOrder): void
+    {
+        ProductVisibility::narrowModels($user, $purchaseOrder->items->pluck('product'));
+        ProductVisibility::narrowModels($user, $purchaseOrder->items->pluck('variant'));
     }
 }

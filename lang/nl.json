@@ -87,6 +87,8 @@
     "Category updated successfully.": "Bijgewerkt: Categorie.",
     "Category deleted successfully.": "Verwijderd: Categorie.",
     "Product created successfully.": "Aangemaakt: Product.",
+    "Opening stock of :count has no serial records yet. Add the serial numbers on the product page; with strict tracked stock on, orders cannot use units that have none.": "De beginvoorraad van :count heeft nog geen serienummerregistraties. Voeg de serienummers toe op de productpagina; met strikte voorraadtracering kunnen orders eenheden zonder registratie niet gebruiken.",
+    "Opening stock of :count has no batch records yet. Add the batches on the product page; with strict tracked stock on, orders cannot use units that have none.": "De beginvoorraad van :count heeft nog geen batchregistraties. Voeg de batches toe op de productpagina; met strikte voorraadtracering kunnen orders eenheden zonder registratie niet gebruiken.",
     "Product updated successfully.": "Bijgewerkt: Product.",
     "Product duplicated successfully.": "Gedupliceerd: Product.",
     "Product deleted successfully.": "Verwijderd: Product.",
@@ -334,6 +336,7 @@
     "This product holds stock of its own (on hand, in a location or reserved). Bring it to zero with a stock adjustment before selling it by variant.": "Dit product heeft eigen voorraad (op voorraad, op een locatie of gereserveerd). Breng die met een voorraadcorrectie naar nul voordat u het per variant verkoopt.",
     "Variant :variant still holds stock (on hand, in a location or reserved). Bring it to zero with a stock adjustment before removing it or turning variants off.": "Variant :variant heeft nog voorraad (op voorraad, op een locatie of gereserveerd). Breng die met een voorraadcorrectie naar nul voordat u de variant verwijdert of varianten uitschakelt.",
     "This variant holds stock, so it cannot be deleted or deactivated. Move its stock or adjust it to zero first.": "Deze variant heeft voorraad en kan daarom niet worden verwijderd of gedeactiveerd. Verplaats eerst de voorraad of zet deze met een voorraadcorrectie op nul.",
+    "The tracking type cannot change while the product has stock or serial or batch records.": "De voorraadregistratie kan niet worden gewijzigd zolang het product voorraad of serienummer- of batchrecords heeft.",
     "Not enough free disk space to update safely: about :needed is needed and :free is free. Nothing was changed. Free up space (old backups in storage/app/backups, for example) and try again.": "Niet genoeg vrije schijfruimte om veilig bij te werken: er is ongeveer :needed nodig en er is :free vrij. Er is niets gewijzigd. Maak ruimte vrij (bijvoorbeeld oude back-ups in storage/app/backups) en probeer het opnieuw.",
     "Uploading, installing, updating or activating a plugin needs an administrator, because plugin code runs for every organization on this installation.": "Voor het uploaden, installeren, bijwerken of activeren van een plug-in is een beheerder nodig, omdat plug-incode voor elke organisatie op deze installatie wordt uitgevoerd.",
     "plugin.json names the plugin \":declared\", but the package contains \":slug\". The folder name is the plugin's slug.": "plugin.json noemt de plug-in \":declared\", maar het pakket bevat \":slug\". De mapnaam is de slug van de plug-in.",
@@ -361,5 +364,8 @@
     "uppercase letters, digits, spaces and - . $ / + % (up to 43)": "hoofdletters, cijfers, spaties en - . $ / + % (maximaal 43)",
     "Choose an active product in this organization.": "Kies een actief product van deze organisatie.",
     "Choose an active variant belonging to this product.": "Kies een actieve variant van dit product.",
-    "A kit is sold without a variant.": "Een set wordt zonder variant verkocht."
+    "A kit is sold without a variant.": "Een set wordt zonder variant verkocht.",
+    "Invoice :number emailed to :to.": "Factuur :number verzonden naar :to.",
+    "Invoice :number emailed to the customer's address on file.": "Factuur :number verzonden naar het bekende adres van de klant.",
+    "This address belongs to a member of your organization and cannot be a portal contact.": "Dit adres hoort bij een lid van je organisatie en kan geen portaalcontact zijn."
 }

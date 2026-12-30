@@ -6,6 +6,7 @@ namespace App\Http\Resources;
 
 use App\Domains\Currency\Support\ExchangeMath;
 use App\Domains\Purchasing\Models\PurchaseOrder;
+use App\Domains\Purchasing\Support\SupplierVisibility;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -31,7 +32,8 @@ class PurchaseOrderResource extends JsonResource
             'expected_date' => $this->expected_date?->format('Y-m-d'),
             'received_date' => $this->received_date?->format('Y-m-d'),
             'sent_at' => $this->sent_at?->toIso8601String(),
-            'sent_to' => $this->sent_to,
+            // Normally the supplier's email: for users who may see it.
+            'sent_to' => $this->when(SupplierVisibility::allowsPurchaseOrderEmail($request->user()), fn () => $this->sent_to),
             'queued_at' => $this->queued_at?->toIso8601String(),
             'approval_status' => $this->approval_status,
             'approval_notes' => $this->approval_notes,
@@ -76,7 +78,15 @@ class PurchaseOrderResource extends JsonResource
             'can_be_cancelled' => $this->canBeCancelled(),
             'is_fully_received' => $this->when($this->relationLoaded('items'), fn () => $this->isFullyReceived()),
             'is_partially_received' => $this->when($this->relationLoaded('items'), fn () => $this->isPartiallyReceived()),
-            'supplier' => new SupplierResource($this->whenLoaded('supplier')),
+            // The supplier's details (contact, address, terms, notes,
+            // rating) need view_suppliers on the user and the token; without
+            // it the supplier is named, with its email for users who may
+            // send the purchase order.
+            'supplier' => $this->whenLoaded('supplier', fn () => SupplierVisibility::forPurchaseOrder(
+                $request->user(),
+                $this->supplier,
+                fn () => new SupplierResource($this->supplier),
+            )),
             'creator' => $this->whenLoaded('creator', fn () => [
                 'id' => $this->creator->id,
                 'name' => $this->creator->name,

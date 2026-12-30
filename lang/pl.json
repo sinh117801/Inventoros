@@ -87,6 +87,8 @@
     "Category updated successfully.": "Zaktualizowano: Kategoria.",
     "Category deleted successfully.": "Usunięto: Kategoria.",
     "Product created successfully.": "Utworzono: Produkt.",
+    "Opening stock of :count has no serial records yet. Add the serial numbers on the product page; with strict tracked stock on, orders cannot use units that have none.": "Stan początkowy (:count) nie ma jeszcze zapisów numerów seryjnych. Dodaj numery seryjne na stronie produktu; przy włączonym ścisłym śledzeniu zamówienia nie mogą korzystać z jednostek bez zapisu.",
+    "Opening stock of :count has no batch records yet. Add the batches on the product page; with strict tracked stock on, orders cannot use units that have none.": "Stan początkowy (:count) nie ma jeszcze zapisów partii. Dodaj partie na stronie produktu; przy włączonym ścisłym śledzeniu zamówienia nie mogą korzystać z jednostek bez zapisu.",
     "Product updated successfully.": "Zaktualizowano: Produkt.",
     "Product duplicated successfully.": "Zduplikowano: Produkt.",
     "Product deleted successfully.": "Usunięto: Produkt.",
@@ -334,6 +336,7 @@
     "This product holds stock of its own (on hand, in a location or reserved). Bring it to zero with a stock adjustment before selling it by variant.": "Ten produkt ma własny zapas (na stanie, w lokalizacji lub zarezerwowany). Wyzeruj go korektą zapasu, zanim zaczniesz sprzedawać go według wariantów.",
     "Variant :variant still holds stock (on hand, in a location or reserved). Bring it to zero with a stock adjustment before removing it or turning variants off.": "Wariant :variant nadal ma zapas (na stanie, w lokalizacji lub zarezerwowany). Wyzeruj go korektą zapasu, zanim go usuniesz lub wyłączysz warianty.",
     "This variant holds stock, so it cannot be deleted or deactivated. Move its stock or adjust it to zero first.": "Ten wariant ma stan magazynowy, więc nie można go usunąć ani dezaktywować. Najpierw przenieś jego stan lub wyzeruj go korektą stanu.",
+    "The tracking type cannot change while the product has stock or serial or batch records.": "Nie można zmienić sposobu śledzenia, dopóki produkt ma stan magazynowy lub rekordy numerów seryjnych albo partii.",
     "Not enough free disk space to update safely: about :needed is needed and :free is free. Nothing was changed. Free up space (old backups in storage/app/backups, for example) and try again.": "Za mało wolnego miejsca na dysku, aby bezpiecznie zaktualizować: potrzeba około :needed, a wolne jest :free. Nic nie zostało zmienione. Zwolnij miejsce (na przykład stare kopie zapasowe w storage/app/backups) i spróbuj ponownie.",
     "Uploading, installing, updating or activating a plugin needs an administrator, because plugin code runs for every organization on this installation.": "Przesłanie, zainstalowanie, zaktualizowanie lub aktywowanie wtyczki wymaga administratora, ponieważ kod wtyczek działa dla każdej organizacji w tej instalacji.",
     "plugin.json names the plugin \":declared\", but the package contains \":slug\". The folder name is the plugin's slug.": "plugin.json wskazuje wtyczkę „:declared”, ale pakiet zawiera „:slug”. Nazwa folderu jest identyfikatorem (slug) wtyczki.",
@@ -361,5 +364,8 @@
     "uppercase letters, digits, spaces and - . $ / + % (up to 43)": "wielkie litery, cyfry, spacje oraz - . $ / + % (maksymalnie 43)",
     "Choose an active product in this organization.": "Wybierz aktywny produkt tej organizacji.",
     "Choose an active variant belonging to this product.": "Wybierz aktywny wariant tego produktu.",
-    "A kit is sold without a variant.": "Zestaw sprzedaje się bez wariantu."
+    "A kit is sold without a variant.": "Zestaw sprzedaje się bez wariantu.",
+    "Invoice :number emailed to :to.": "Faktura :number wysłana do :to.",
+    "Invoice :number emailed to the customer's address on file.": "Faktura :number wysłana na zapisany adres klienta.",
+    "This address belongs to a member of your organization and cannot be a portal contact.": "Ten adres należy do członka Twojej organizacji i nie może być kontaktem portalu."
 }

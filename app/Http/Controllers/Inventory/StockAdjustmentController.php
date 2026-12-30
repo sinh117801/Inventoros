@@ -7,13 +7,20 @@ namespace App\Http\Controllers\Inventory;
 use App\Domains\Approvals\Services\ApprovalService;
 use App\Domains\Catalog\Models\Product;
 use App\Domains\Catalog\Models\ProductVariant;
+use App\Domains\Catalog\Support\ProductVisibility;
+use App\Domains\Manufacturing\Models\WorkOrder;
 use App\Domains\Organizations\Models\User;
 use App\Domains\Organizations\Support\OrganizationCalendar;
 use App\Domains\Platform\Exceptions\InvalidStateException;
+use App\Domains\Purchasing\Models\PurchaseOrder;
+use App\Domains\Sales\Models\Order;
+use App\Domains\Sales\Models\ReturnOrder;
 use App\Domains\Stock\Exceptions\InsufficientStockException;
 use App\Domains\Stock\Models\ProductLocation;
 use App\Domains\Stock\Models\StockAdjustment;
 use App\Domains\Stock\Models\StockAdjustmentRequest;
+use App\Domains\Stock\Models\StockAudit;
+use App\Domains\Stock\Models\StockTransfer;
 use App\Domains\Stock\Services\WarehouseAccessService;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StockAdjustment\StoreStockAdjustmentRequest;
@@ -42,7 +49,8 @@ class StockAdjustmentController extends Controller
     {
         $organizationId = $request->user()->organization_id;
 
-        $query = StockAdjustment::with(['product', 'user'])
+        // Colleagues by name only: their account details need view_users.
+        $query = StockAdjustment::with(['product', 'user:id,name'])
             ->forOrganization($organizationId)
             ->tap(fn ($q) => $this->warehouseAccess->scopeByLocation($q, $request->user(), 'stock_adjustments.location_id'))
             ->when($request->input('search'), function ($query, $search) {
@@ -69,6 +77,8 @@ class StockAdjustmentController extends Controller
             ->latest();
 
         $adjustments = $query->paginate(20)->withQueryString();
+        // Without view_products, each adjustment's product is named only.
+        ProductVisibility::narrowModels($request->user(), $adjustments->getCollection()->pluck('product'));
 
         // Get filter options
         $products = Product::withTrashed()->forOrganization($organizationId)
@@ -241,10 +251,47 @@ class StockAdjustmentController extends Controller
 
         $this->warehouseAccess->authorizeLocation($request->user(), $stockAdjustment->location_id);
 
-        $stockAdjustment->load(['product', 'user', 'reference', 'location']);
+        // Who made the adjustment: by name, and by email for users who may
+        // view users. The rest of their account is not this page's.
+        $stockAdjustment->load(['product', $request->user()->hasPermission('view_users') ? 'user:id,name,email' : 'user:id,name', 'location']);
+        ProductVisibility::narrowModels($request->user(), $stockAdjustment->product);
 
         return Inertia::render('StockAdjustments/Show', [
             'adjustment' => $stockAdjustment,
+            'reference' => $this->referenceSummary($stockAdjustment, $request->user()),
         ]);
+    }
+
+    /**
+     * The record that caused the adjustment (an order, purchase order,
+     * return, transfer, audit or work order), named by its number. The
+     * record itself is not sent: a stock user may lack the permission for
+     * it. The link is set only for a viewer who may open that record.
+     *
+     * @return array{id: int, number: string|null, url: string|null}|null
+     */
+    private function referenceSummary(StockAdjustment $stockAdjustment, User $user): ?array
+    {
+        if ($stockAdjustment->reference_type === null || $stockAdjustment->reference_id === null) {
+            return null;
+        }
+
+        $reference = $stockAdjustment->reference()->first();
+
+        [$number, $route, $permission] = match (true) {
+            $reference instanceof Order => [$reference->order_number, 'orders.show', 'view_orders'],
+            $reference instanceof PurchaseOrder => [$reference->po_number, 'purchase-orders.show', 'view_purchase_orders'],
+            $reference instanceof ReturnOrder => [$reference->return_number, 'returns.show', 'manage_returns'],
+            $reference instanceof StockTransfer => [$reference->transfer_number, 'stock-transfers.show', 'transfer_stock'],
+            $reference instanceof StockAudit => [$reference->audit_number, 'stock-audits.show', 'view_stock_audits'],
+            $reference instanceof WorkOrder => [$reference->work_order_number, 'work-orders.show', 'manage_stock'],
+            default => [null, null, null],
+        };
+
+        return [
+            'id' => (int) $stockAdjustment->reference_id,
+            'number' => $number,
+            'url' => $route !== null && $user->hasPermission($permission) ? route($route, $reference) : null,
+        ];
     }
 }

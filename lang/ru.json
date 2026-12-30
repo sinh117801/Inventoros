@@ -87,6 +87,8 @@
     "Category updated successfully.": "Обновление завершено: Категория.",
     "Category deleted successfully.": "Удаление завершено: Категория.",
     "Product created successfully.": "Создание завершено: Товар.",
+    "Opening stock of :count has no serial records yet. Add the serial numbers on the product page; with strict tracked stock on, orders cannot use units that have none.": "У начального остатка (:count) пока нет записей серийных номеров. Добавьте серийные номера на странице товара; при строгом учёте заказы не могут использовать единицы без записи.",
+    "Opening stock of :count has no batch records yet. Add the batches on the product page; with strict tracked stock on, orders cannot use units that have none.": "У начального остатка (:count) пока нет записей партий. Добавьте партии на странице товара; при строгом учёте заказы не могут использовать единицы без записи.",
     "Product updated successfully.": "Обновление завершено: Товар.",
     "Product duplicated successfully.": "Копирование завершено: Товар.",
     "Product deleted successfully.": "Удаление завершено: Товар.",
@@ -334,6 +336,7 @@
     "This product holds stock of its own (on hand, in a location or reserved). Bring it to zero with a stock adjustment before selling it by variant.": "У этого товара есть собственный запас (в наличии, в месте хранения или в резерве). Обнулите его корректировкой запаса, прежде чем продавать товар по вариантам.",
     "Variant :variant still holds stock (on hand, in a location or reserved). Bring it to zero with a stock adjustment before removing it or turning variants off.": "У варианта :variant ещё есть запас (в наличии, в месте хранения или в резерве). Обнулите его корректировкой запаса, прежде чем удалять вариант или отключать варианты.",
     "This variant holds stock, so it cannot be deleted or deactivated. Move its stock or adjust it to zero first.": "У этого варианта есть остаток, поэтому его нельзя удалить или деактивировать. Сначала переместите остаток или обнулите его корректировкой.",
+    "The tracking type cannot change while the product has stock or serial or batch records.": "Способ учёта нельзя изменить, пока у товара есть остаток или записи серийных номеров либо партий.",
     "Not enough free disk space to update safely: about :needed is needed and :free is free. Nothing was changed. Free up space (old backups in storage/app/backups, for example) and try again.": "Недостаточно свободного места на диске для безопасного обновления: нужно около :needed, свободно :free. Ничего не изменено. Освободите место (например, удалите старые резервные копии в storage/app/backups) и повторите попытку.",
     "Uploading, installing, updating or activating a plugin needs an administrator, because plugin code runs for every organization on this installation.": "Загрузка, установка, обновление или активация плагина требует администратора, так как код плагинов выполняется для всех организаций этой установки.",
     "plugin.json names the plugin \":declared\", but the package contains \":slug\". The folder name is the plugin's slug.": "В plugin.json указан плагин «:declared», но пакет содержит «:slug». Имя папки является идентификатором (slug) плагина.",
@@ -361,5 +364,8 @@
     "uppercase letters, digits, spaces and - . $ / + % (up to 43)": "заглавные латинские буквы, цифры, пробелы и - . $ / + % (не более 43)",
     "Choose an active product in this organization.": "Выберите активный товар этой организации.",
     "Choose an active variant belonging to this product.": "Выберите активный вариант этого товара.",
-    "A kit is sold without a variant.": "Комплект продаётся без варианта."
+    "A kit is sold without a variant.": "Комплект продаётся без варианта.",
+    "Invoice :number emailed to :to.": "Счёт :number отправлен на :to.",
+    "Invoice :number emailed to the customer's address on file.": "Счёт :number отправлен на сохранённый адрес клиента.",
+    "This address belongs to a member of your organization and cannot be a portal contact.": "Этот адрес принадлежит участнику вашей организации и не может быть контактом портала."
 }

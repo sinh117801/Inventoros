@@ -6,7 +6,9 @@ namespace App\GraphQL\Types;
 
 use App\Domains\Fulfillment\Support\ShipmentVisibility;
 use App\Domains\Sales\Models\Order;
+use App\Domains\Sales\Support\CustomerVisibility;
 use App\Domains\Sales\Support\PaymentVisibility;
+use App\Domains\Stock\Services\WarehouseAccessService;
 use App\GraphQL\Support\ListResourceLimits;
 use GraphQL\Type\Definition\Type;
 use Rebing\GraphQL\Support\Facades\GraphQL;
@@ -81,8 +83,11 @@ class OrderType extends GraphQLType
                 'resolve' => fn (Order $order) => $order->invoice_sent_at?->toIso8601String(),
             ],
             'invoice_sent_to' => [
+                // The customer record's address when the order has none of
+                // its own: null unless the user and token hold view_customers.
+                'privacy' => fn (mixed $order): bool => $order instanceof Order && CustomerVisibility::allowsInvoiceRecipient(auth()->user(), $order),
                 'type' => Type::string(),
-                'description' => 'Address the invoice was last emailed to',
+                'description' => 'Address the invoice was last emailed to. Null when it is not the order\'s own email and the user lacks view_customers',
             ],
             'subtotal' => [
                 'type' => Type::float(),
@@ -135,9 +140,11 @@ class OrderType extends GraphQLType
             ],
             'shipments' => [
                 'type' => Type::listOf(GraphQL::type('Shipment')),
-                'description' => 'Shipments for this order, newest first, cancelled ones included. Null without view_shipments. (at most 100 entries).',
+                'description' => 'Shipments for this order, newest first, cancelled ones included. Null without view_shipments. A user limited to some warehouses sees only shipments from those warehouses. (at most 100 entries).',
                 'resolve' => fn (Order $order) => ShipmentVisibility::allows(auth()->user())
-                    ? $order->shipments()->with(ListResourceLimits::eager('items.orderItem'))->latest('id')->limit(ListResourceLimits::MAX_RESULTS)->get()
+                    ? app(WarehouseAccessService::class)
+                        ->scopeWarehouses($order->shipments()->with(ListResourceLimits::eager('items.orderItem')), auth()->user(), 'shipments.warehouse_id')
+                        ->latest('id')->limit(ListResourceLimits::MAX_RESULTS)->get()
                     : null,
             ],
             'currency' => [

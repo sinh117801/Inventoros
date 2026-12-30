@@ -67,8 +67,11 @@ class OrderController extends Controller
 
         $activeWarehouseId = session('active_warehouse_id');
 
+        // Orders of the user's warehouses and orders with none, the rule the
+        // order changes apply (WarehouseAccessService::canAccessOrder).
         $orders = Order::with(['items', 'warehouse'])
             ->forOrganization($organizationId)
+            ->tap(fn ($query) => app(WarehouseAccessService::class)->scopeOrders($query, $request->user()))
             ->when($activeWarehouseId, function ($query, $warehouseId) {
                 $query->where('warehouse_id', $warehouseId);
             })
@@ -250,6 +253,7 @@ class OrderController extends Controller
         if ($order->organization_id !== auth()->user()->organization_id) {
             abort(403, 'Unauthorized action.');
         }
+        app(WarehouseAccessService::class)->authorizeOrder(auth()->user(), $order->warehouse_id);
 
         $canViewPayments = auth()->user()->hasPermission(Permission::VIEW_PAYMENTS);
         if ($canViewPayments) {
@@ -298,6 +302,7 @@ class OrderController extends Controller
         if ($order->organization_id !== $request->user()->organization_id) {
             abort(403, 'Unauthorized action.');
         }
+        app(WarehouseAccessService::class)->authorizeOrder($request->user(), $order->warehouse_id);
 
         $organizationId = $request->user()->organization_id;
 
@@ -305,6 +310,12 @@ class OrderController extends Controller
         // and the linked customer (so the customer picker starts on it).
         $order->load(['items.variant', 'customer']);
         PaymentVisibility::hideOnOrders($request->user(), $order);
+
+        // The picker needs only what the customer lookup returns. Editing an
+        // order does not need view_customers, so the rest of the customer
+        // record (tax ID, credit limit, terms, notes) stays server side.
+        $customer = $order->customer;
+        $order->unsetRelation('customer');
 
         // Keep the variants the order already uses selectable even if they
         // have since been deactivated, so editing the order doesn't force a
@@ -315,7 +326,7 @@ class OrderController extends Controller
         );
 
         return Inertia::render('Orders/Edit', [
-            'order' => $order,
+            'order' => [...$order->toArray(), 'customer' => $customer ? $this->customerPickerFields($customer) : null],
             // The tax entered for the whole order, without the line taxes
             // order.tax already includes, so saving the form unchanged does
             // not add the line taxes a second time.
@@ -553,18 +564,29 @@ class OrderController extends Controller
             ->orderBy('name')
             ->limit(20)
             ->get()
-            ->map(fn (Customer $customer) => [
-                'id' => $customer->id,
-                'name' => $customer->name,
-                'code' => $customer->code,
-                'company_name' => $customer->company_name,
-                'email' => $customer->email,
-                'shipping_address' => $customer->full_shipping_address,
-                'billing_address' => $customer->full_billing_address,
-                'currency' => filled($customer->currency) ? strtoupper(trim((string) $customer->currency)) : null,
-            ]);
+            ->map(fn (Customer $customer) => $this->customerPickerFields($customer));
 
         return response()->json(['customers' => $customers->values()]);
+    }
+
+    /**
+     * What the order form's customer picker gets for a customer, from the
+     * lookup and for the customer already linked on the edit page.
+     *
+     * @return array<string, mixed>
+     */
+    private function customerPickerFields(Customer $customer): array
+    {
+        return [
+            'id' => $customer->id,
+            'name' => $customer->name,
+            'code' => $customer->code,
+            'company_name' => $customer->company_name,
+            'email' => $customer->email,
+            'shipping_address' => $customer->full_shipping_address,
+            'billing_address' => $customer->full_billing_address,
+            'currency' => filled($customer->currency) ? strtoupper(trim((string) $customer->currency)) : null,
+        ];
     }
 
     /**
@@ -585,7 +607,9 @@ class OrderController extends Controller
                 }
             })])
             ->orderBy('name')
-            ->get(['id', 'organization_id', 'name', 'sku', 'barcode', 'type', 'price', 'currency', 'price_in_currencies', 'tax_rate', 'stock', 'has_variants', 'category_id', 'location_id']);
+            ->select(['id', 'organization_id', 'name', 'sku', 'barcode', 'type', 'price', 'currency', 'price_in_currencies', 'tax_rate', 'stock', 'has_variants', 'category_id', 'location_id'])
+            ->withExists('variants')
+            ->get();
 
         // A kit's own stock is never sold: it offers how many can be made from
         // its components (0 when it cannot be sold), worked out once for all kits.
@@ -611,8 +635,11 @@ class OrderController extends Controller
                 'limited_by' => $product->type === 'kit'
                     ? collect($makeable[$product->id]['components'] ?? [])->firstWhere('limiting', true)['name'] ?? null
                     : null,
-                'has_variants' => (bool) $product->has_variants,
-                'variants' => $product->has_variants
+                // Sold by variant: flagged and with a variant that is not
+                // deleted (Product::stocksOnVariants()). A flagged product
+                // with no variant is sold by the product.
+                'has_variants' => (bool) $product->has_variants && (bool) $product->variants_exists,
+                'variants' => $product->has_variants && $product->variants_exists
                     ? $product->variants->map(fn (ProductVariant $variant) => [
                         'id' => $variant->id,
                         'title' => $variant->title,

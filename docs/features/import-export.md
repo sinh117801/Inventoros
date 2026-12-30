@@ -1,7 +1,12 @@
 # Import / Export
 
 **Workspace > Import / Export** has a tab each for products, orders and users.
-Exporting needs `export_data` (users also need `view_users`). Importing needs
+Exporting needs `export_data` plus the data's view permission (`view_products`,
+`view_orders` for orders and order lines, `view_users`), and downloading a saved
+export from "Your exports" needs the same, so losing the view permission closes
+files already made. A user limited to some warehouses exports only the orders
+they may see: orders bound to their warehouses and orders with no warehouse.
+Importing needs
 `import_data`; orders also need `create_orders`, and users also need
 `create_users`.
 
@@ -55,11 +60,21 @@ stock), since those were booked under the old type: the row fails and the
 product is left as it was. Nor can a row switch a product to `serial` or
 `batch` while it books stock: import the change with stock 0, then add the
 stock with its serial or batch records. The same value is accepted. A
-spreadsheet TRUE or FALSE in either column fails the row. This rule applies to
-imports only; the product form and the APIs do not check it. The
+spreadsheet TRUE or FALSE in either column fails the row. The product form,
+the REST API and GraphQL apply the same rule to the tracking type (see
+[Changing the tracking type](../api/README.md#changing-the-tracking-type));
+the rule on rows that book stock is the import's own. The serial scan
 setting can change at any time. Exports write both as **Tracking Type** and
 **Verify Serial Scan**, with `required` for a serial product that has no
 setting; importing that back leaves the setting unset.
+
+A new product imported as `serial` or `batch` with `stock` above 0 is
+created with that stock, but its units have no serial or batch records yet,
+so the row gets a warning such as "Opening stock of 10 has no serial records
+yet." Add the serial numbers or batches on the product page, which shows how
+many units have no record. With `INVENTORY_STRICT_TRACKED_STOCK=true`,
+orders cannot use units that have none. The product form warns the same way
+after saving.
 
 Product exports include an **Inventoros Text Encoding** column. Keep it when
 re-importing an export: it distinguishes protective spreadsheet escaping from
@@ -117,7 +132,7 @@ order line. The column names match the line-items export.
 | `order_date` | yes | Any date format, or a spreadsheet date. |
 | `status` | no | `pending` (default), `processing`, `shipped`, `delivered`, `cancelled`. |
 | `customer_name`, `customer_email` | no | See customers below. |
-| `product_sku` / `variant_sku` | one of them | A variant SKU is also accepted in `product_sku`. Products sold by variant need a variant SKU. |
+| `product_sku` / `variant_sku` | one of them | A variant SKU is also accepted in `product_sku`. Products sold by variant need a variant SKU: a product flagged as having variants that has at least one variant (active or not). A flagged product with no variant is sold by the product, by its own SKU. |
 | `quantity` | yes | Whole number, 1 or more. |
 | `unit_price` | no | Blank uses the product's price in the order's currency: its own price (or the variant's) when the order is in the product's currency, otherwise its price for that currency. With no price in that currency the order fails; fill in `unit_price`. |
 | `line_tax` | no | Tax on this line, as an amount. It is kept as given: imported lines carry no tax rate. |

@@ -17,10 +17,12 @@ use App\Domains\Platform\Services\PluginUIService;
 use App\Domains\Purchasing\Services\ReorderService;
 use App\Domains\Reporting\Services\InventoryAnalyticsService;
 use App\Domains\Sales\Models\Order;
+use App\Domains\Sales\Support\CustomerVisibility;
 use App\Domains\Sales\Support\PaymentVisibility;
 use App\Domains\Stock\Models\ProductLocation;
 use App\Domains\Stock\Models\StockAdjustment;
 use App\Domains\Stock\Models\StockTransfer;
+use App\Domains\Stock\Services\WarehouseAccessService;
 use App\Http\Controllers\Controller;
 use App\Support\SchedulerHealth;
 use Illuminate\Http\JsonResponse;
@@ -109,7 +111,10 @@ class DashboardController extends Controller
             $stats['totalProducts'] = (int) ($productAgg->total_count ?? 0);
             $stats['lowStockProducts'] = (int) ($productAgg->low_stock_count ?? 0);
             $stats['categories'] = ProductCategory::where('organization_id', $orgId)->count();
-            $stats['locations'] = ProductLocation::where('organization_id', $orgId)->count();
+            // Locations in the user's warehouses, like the locations page.
+            $stats['locations'] = ProductLocation::where('organization_id', $orgId)
+                ->tap(fn ($query) => app(WarehouseAccessService::class)->scopeLocations($query, $user))
+                ->count();
         }
 
         if ($canViewOrders) {
@@ -232,13 +237,18 @@ class DashboardController extends Controller
         // Recent orders: the ones most recently entered (created_at), so a
         // backdated or imported order just added still shows; each row
         // displays its order date.
+        // Only orders the user may open (their warehouses' and those with
+        // none), and the invoice address only where the order page shows it.
         $recentOrders = ! $canViewOrders ? collect() : Order::where('organization_id', $user->organization_id)
+            ->tap(fn ($query) => app(WarehouseAccessService::class)->scopeOrders($query, $user))
             ->with('items')
             ->latest('created_at')
             ->latest('id')
             ->limit(5)
             ->get();
         PaymentVisibility::hideOnOrders($user, $recentOrders);
+        $recentOrders->reject(fn (Order $order) => CustomerVisibility::allowsInvoiceRecipient($user, $order))
+            ->each->makeHidden('invoice_sent_to');
 
         // Get stock value by category. This is reports.category-performance
         // in miniature, so it takes the same permission that page does.
@@ -337,7 +347,10 @@ class DashboardController extends Controller
         $stockMovements = collect();
         if ($canViewMovements) {
             $since = now()->subDays(29)->startOfDay();
+            // Movements at the user's warehouses only, like the stock
+            // adjustments page.
             $byDay = StockAdjustment::where('organization_id', $user->organization_id)
+                ->tap(fn ($query) => app(WarehouseAccessService::class)->scopeByLocation($query, $user, 'stock_adjustments.location_id'))
                 ->where('created_at', '>=', $since)
                 ->where(fn ($query) => $query->whereNull('reference_type')->orWhere('reference_type', '!=', (new StockTransfer)->getMorphClass()))
                 ->whereNotIn('type', ['assembly_consumption', 'assembly_production', 'assembly_reversal', ProductService::OPENING_STOCK_TYPE])

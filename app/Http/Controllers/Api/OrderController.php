@@ -16,6 +16,7 @@ use App\Domains\Sales\Services\OrderInvoiceEmailService;
 use App\Domains\Sales\Services\OrderService;
 use App\Domains\Sales\Support\PaymentVisibility;
 use App\Domains\Stock\Exceptions\InsufficientStockException;
+use App\Domains\Stock\Services\WarehouseAccessService;
 use App\Http\Controllers\Api\Concerns\HandlesApiResponses;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\Order\ApproveOrderRequest;
@@ -60,8 +61,11 @@ class OrderController extends Controller
     {
         $organizationId = $request->user()->organization_id;
 
+        // Orders of the user's warehouses and orders with none, the rule the
+        // order changes apply (WarehouseAccessService::canAccessOrder).
         $query = Order::withCount('items')
             ->forOrganization($organizationId)
+            ->tap(fn ($query) => app(WarehouseAccessService::class)->scopeOrders($query, $request->user()))
             ->when($request->input('warehouse_id'), function ($query, $warehouseId) {
                 $query->where('warehouse_id', $warehouseId);
             })
@@ -185,6 +189,8 @@ class OrderController extends Controller
                 'error' => 'not_found',
             ], 404);
         }
+
+        app(WarehouseAccessService::class)->authorizeOrder($request->user(), $order->warehouse_id);
 
         $order->load('items.product');
 
@@ -351,6 +357,8 @@ class OrderController extends Controller
      */
     public function emailInvoice(SendDocumentEmailRequest $request, Order $order, OrderInvoiceEmailService $emails): JsonResponse
     {
+        app(WarehouseAccessService::class)->authorizeOrder($request->user(), $order->warehouse_id);
+
         try {
             $order = $emails->send(
                 $order,
@@ -363,9 +371,16 @@ class OrderController extends Controller
             return response()->json(['message' => $e->getMessage(), 'error' => $e->reason], $e->status());
         }
 
+        // The address the caller typed is theirs to see again; an address
+        // taken from the customer record follows OrderResource's rule.
+        $data = (new OrderResource($order))->resolve($request);
+        if ($request->recipient() !== null) {
+            $data['invoice_sent_to'] = $order->invoice_sent_to;
+        }
+
         return response()->json([
             'message' => 'Invoice emailed',
-            'data' => new OrderResource($order),
+            'data' => $data,
         ]);
     }
 

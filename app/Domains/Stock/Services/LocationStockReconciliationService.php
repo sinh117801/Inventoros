@@ -8,6 +8,7 @@ use App\Domains\Catalog\Models\Product;
 use App\Domains\Stock\Models\ProductLocationStock;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * Surfaces (and optionally corrects) drift between a product's recorded stock
@@ -27,6 +28,12 @@ use Illuminate\Support\Facades\DB;
  */
 final class LocationStockReconciliationService
 {
+    /** Skip reason: a shortfall with no primary location to bin it into. */
+    public const SKIPPED_NO_PRIMARY_LOCATION = 'no primary location';
+
+    /** Skip reason: an over-claim with no bin units left to drain. */
+    public const SKIPPED_NO_BIN_UNITS = 'no bin units to remove';
+
     /**
      * Products that have at least one location bin whose bins do not sum to the
      * recorded stock.
@@ -68,40 +75,67 @@ final class LocationStockReconciliationService
      * its bins re-summed under the lock, so a concurrent movement can't be
      * clobbered.
      *
+     * A product that could not be corrected (no primary location to bin into,
+     * or an error) is added to $skipped with the reason, and the run goes on.
+     * Units are never placed in a location other than the primary one.
+     *
+     * @param  list<array{product: Product, reason: string}>  $skipped
      * @return int the number of products corrected
      */
-    public function reconcile(int $organizationId): int
+    public function reconcile(int $organizationId, array &$skipped = []): int
     {
         $fixed = 0;
         $bins = app(ProductLocationStockService::class);
 
         foreach ($this->discrepancies($organizationId) as $row) {
-            DB::transaction(function () use ($row, $bins, &$fixed): void {
-                $product = Product::query()->whereKey($row['product']->id)->lockForUpdate()->first();
-                if ($product === null) {
-                    return;
-                }
+            try {
+                $reason = DB::transaction(function () use ($row, $bins, &$fixed): ?string {
+                    $product = Product::query()->whereKey($row['product']->id)->lockForUpdate()->first();
+                    if ($product === null) {
+                        return null;
+                    }
 
-                $binned = (int) ProductLocationStock::query()
-                    ->where('product_id', $product->id)->sum('quantity');
-                $difference = (int) $product->stock - $binned;
+                    $binned = $this->binnedTotal($product);
+                    $difference = (int) $product->stock - $binned;
 
-                if ($difference === 0) {
-                    return;
-                }
+                    if ($difference === 0) {
+                        return null;
+                    }
 
-                if ($difference > 0) {
-                    $bins->receive($product, $difference);
-                } else {
-                    // The units are already off the total: held or not,
-                    // no bin may claim them (free units go first).
-                    $bins->consume($product, -$difference, respectHolds: false);
-                }
+                    if ($difference > 0) {
+                        if ($bins->receiveCounted($product, $difference) === 0) {
+                            return self::SKIPPED_NO_PRIMARY_LOCATION;
+                        }
+                    } else {
+                        // The units are already off the total: held or not,
+                        // no bin may claim them (free units go first).
+                        $bins->consume($product, -$difference, respectHolds: false);
 
-                $fixed++;
-            });
+                        if ($this->binnedTotal($product) === $binned) {
+                            return self::SKIPPED_NO_BIN_UNITS;
+                        }
+                    }
+
+                    $fixed++;
+
+                    return null;
+                });
+            } catch (Throwable $e) {
+                report($e);
+                $reason = $e->getMessage();
+            }
+
+            if ($reason !== null) {
+                $skipped[] = ['product' => $row['product'], 'reason' => $reason];
+            }
         }
 
         return $fixed;
+    }
+
+    private function binnedTotal(Product $product): int
+    {
+        return (int) ProductLocationStock::query()
+            ->where('product_id', $product->id)->sum('quantity');
     }
 }

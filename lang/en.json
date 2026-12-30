@@ -85,6 +85,8 @@
     "Category updated successfully.": "Category updated successfully.",
     "Category deleted successfully.": "Category deleted successfully.",
     "Product created successfully.": "Product created successfully.",
+    "Opening stock of :count has no serial records yet. Add the serial numbers on the product page; with strict tracked stock on, orders cannot use units that have none.": "Opening stock of :count has no serial records yet. Add the serial numbers on the product page; with strict tracked stock on, orders cannot use units that have none.",
+    "Opening stock of :count has no batch records yet. Add the batches on the product page; with strict tracked stock on, orders cannot use units that have none.": "Opening stock of :count has no batch records yet. Add the batches on the product page; with strict tracked stock on, orders cannot use units that have none.",
     "Product updated successfully.": "Product updated successfully.",
     "Product duplicated successfully.": "Product duplicated successfully.",
     "Product deleted successfully.": "Product deleted successfully.",
@@ -334,6 +336,7 @@
     "This product holds stock of its own (on hand, in a location or reserved). Bring it to zero with a stock adjustment before selling it by variant.": "This product holds stock of its own (on hand, in a location or reserved). Bring it to zero with a stock adjustment before selling it by variant.",
     "Variant :variant still holds stock (on hand, in a location or reserved). Bring it to zero with a stock adjustment before removing it or turning variants off.": "Variant :variant still holds stock (on hand, in a location or reserved). Bring it to zero with a stock adjustment before removing it or turning variants off.",
     "This variant holds stock, so it cannot be deleted or deactivated. Move its stock or adjust it to zero first.": "This variant holds stock, so it cannot be deleted or deactivated. Move its stock or adjust it to zero first.",
+    "The tracking type cannot change while the product has stock or serial or batch records.": "The tracking type cannot change while the product has stock or serial or batch records.",
     "Not enough free disk space to update safely: about :needed is needed and :free is free. Nothing was changed. Free up space (old backups in storage/app/backups, for example) and try again.": "Not enough free disk space to update safely: about :needed is needed and :free is free. Nothing was changed. Free up space (old backups in storage/app/backups, for example) and try again.",
     "Uploading, installing, updating or activating a plugin needs an administrator, because plugin code runs for every organization on this installation.": "Uploading, installing, updating or activating a plugin needs an administrator, because plugin code runs for every organization on this installation.",
     "plugin.json names the plugin \":declared\", but the package contains \":slug\". The folder name is the plugin's slug.": "plugin.json names the plugin \":declared\", but the package contains \":slug\". The folder name is the plugin's slug.",
@@ -361,5 +364,8 @@
     "uppercase letters, digits, spaces and - . $ / + % (up to 43)": "uppercase letters, digits, spaces and - . $ / + % (up to 43)",
     "Choose an active product in this organization.": "Choose an active product in this organization.",
     "Choose an active variant belonging to this product.": "Choose an active variant belonging to this product.",
-    "A kit is sold without a variant.": "A kit is sold without a variant."
+    "A kit is sold without a variant.": "A kit is sold without a variant.",
+    "Invoice :number emailed to :to.": "Invoice :number emailed to :to.",
+    "Invoice :number emailed to the customer's address on file.": "Invoice :number emailed to the customer's address on file.",
+    "This address belongs to a member of your organization and cannot be a portal contact.": "This address belongs to a member of your organization and cannot be a portal contact."
 }

@@ -7,6 +7,8 @@ namespace App\Http\Controllers\Api;
 use App\Domains\Sales\Models\Order;
 use App\Domains\Sales\Models\OrderPayment;
 use App\Domains\Sales\Services\OrderPaymentService;
+use App\Domains\Sales\Support\PaymentVisibility;
+use App\Domains\Stock\Services\WarehouseAccessService;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Order\RecordOrderPaymentRequest;
 use App\Http\Resources\OrderPaymentResource;
@@ -17,7 +19,9 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 /**
  * Payments and refunds against an order. Reads need view_payments, writes
  * record_payments. Balance rules are enforced by OrderPaymentService under
- * the order's row lock and surface as 422 validation errors.
+ * the order's row lock and surface as 422 validation errors. A write
+ * returns the order's payment position, and a void the voided row, only to
+ * a caller whose user and token also hold view_payments.
  *
  * @tags Order Payments
  */
@@ -31,6 +35,7 @@ class OrderPaymentController extends Controller
     public function index(Request $request, Order $order): AnonymousResourceCollection
     {
         $this->ensureOrganization($request, $order);
+        app(WarehouseAccessService::class)->authorizeOrder($request->user(), $order->warehouse_id);
 
         return OrderPaymentResource::collection(
             $order->payments()->with(['user', 'voider'])->orderBy('paid_at')->orderBy('id')->get()
@@ -47,7 +52,7 @@ class OrderPaymentController extends Controller
 
         $payment = $this->payments->record($order, $request->user(), $request->paymentData());
 
-        return $this->created($payment, 'Payment recorded');
+        return $this->created($request, $payment, 'Payment recorded');
     }
 
     /**
@@ -59,7 +64,7 @@ class OrderPaymentController extends Controller
 
         $refund = $this->payments->refund($order, $request->user(), $request->paymentData());
 
-        return $this->created($refund, 'Refund recorded');
+        return $this->created($request, $refund, 'Refund recorded');
     }
 
     /**
@@ -86,26 +91,32 @@ class OrderPaymentController extends Controller
 
         return response()->json([
             'message' => 'Payment voided',
-            'data' => new OrderPaymentResource($voided),
-            'order' => $this->orderSummary($order),
+            'data' => PaymentVisibility::allows($request->user())
+                ? new OrderPaymentResource($voided)
+                : ['id' => $voided->id, 'voided_at' => $voided->voided_at?->toIso8601String()],
+            'order' => $this->orderSummary($order, $request),
         ]);
     }
 
-    private function created(OrderPayment $payment, string $message): JsonResponse
+    private function created(Request $request, OrderPayment $payment, string $message): JsonResponse
     {
         return response()->json([
             'message' => $message,
             'data' => new OrderPaymentResource($payment),
-            'order' => $this->orderSummary($payment->order),
+            'order' => $this->orderSummary($payment->order, $request),
         ], 201);
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function orderSummary(Order $order): array
+    private function orderSummary(Order $order, Request $request): array
     {
         $order = $order->fresh();
+
+        if (! PaymentVisibility::allows($request->user())) {
+            return ['id' => $order->id, 'total' => $order->total];
+        }
 
         return [
             'id' => $order->id,

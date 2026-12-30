@@ -205,7 +205,7 @@ All paths are relative to `/api/v1`.
 | Product Options       | `GET/POST /products/{p}/options`, `POST /products/{p}/options/reorder`, `GET/PUT/DELETE /products/{p}/options/{id}` |
 | Product Variants      | `GET/POST /products/{p}/variants`, `POST /products/{p}/variants/bulk`, `GET/PUT/DELETE /products/{p}/variants/{id}`, `POST /products/{p}/variants/{id}/adjust-stock` |
 | Product Components    | `GET/POST /products/{p}/components`, `PUT/DELETE /products/{p}/components/{id}`                  |
-| Batch Tracking        | `GET/POST /products/{p}/batches`, `GET /products/{p}/batches/{id}`                               |
+| Batch Tracking        | `GET/POST /products/{p}/batches`, `GET/PUT /products/{p}/batches/{id}`                           |
 | Serial Tracking       | `GET/POST /products/{p}/serials`, `GET/PUT /products/{p}/serials/{id}`                           |
 | Categories            | `GET/POST /categories`, `GET/PUT/DELETE /categories/{id}`                                        |
 | Locations             | `GET/POST /locations`, `GET/PUT/DELETE /locations/{id}`                                          |
@@ -270,6 +270,12 @@ curl -X POST "${APP_URL}/api/v1/products" \
 ```
 
 A serial-tracked product (`"tracking_type": "serial"`) also takes `verify_serial_scan`: `"required"` or `null` (the default) makes Verify at the scan station ask for each unit's serial, `"optional"` accepts the product's plain barcode too. Any other value is a `422`.
+
+A new `batch` or `serial` product may be created with `stock` above 0, as a purchase order receipt books units: the request succeeds, but those units have no batch or serial records yet. The response carries no warning about it (REST, GraphQL `createProduct` and the MCP `create_product` tool alike), unlike the product form and the CSV import, which do warn. Add the records with `POST /products/{p}/serials` or `POST /products/{p}/batches`; with `INVENTORY_STRICT_TRACKED_STOCK=true`, orders cannot use units that have none. The product page shows how many units have no record.
+
+#### Changing the tracking type
+
+`PUT /products/{id}` (and GraphQL `updateProduct`) can change `tracking_type` only while the product holds no units: no stock of its own, no stock on any variant, and no serial or batch records, since those were booked under the old type. Otherwise the request is a `422` with an error on `tracking_type`: "The tracking type cannot change while the product has stock or serial or batch records." (GraphQL returns it as an error.) Sending the current value again is accepted, and `tracking_type` may be left out; `null` is a `422`. The product edit page shows the select disabled with the same reason, and the CSV import applies the same rule.
 
 #### Adjust stock
 
@@ -431,7 +437,21 @@ Events are fired by model observers after the database transaction commits, so t
 
 Queries: `products`, `product`, `orders`, `order`, `suppliers`, `supplier`, `purchaseOrders`, `purchaseOrder`, `stockAdjustments`, `locations`, `categories`, `customers`, `customer`, `returnOrders`, `returnOrder`, `stockTransfers`, `stockTransfer`, `users`, `user` (read-only), `productVariants`, `shipments` and `pendingApprovals`.
 
-Orders carry their `shipments`, and their `payments`, `amount_paid`, `balance_due` and `payment_status` when the user and token hold `view_payments`.
+Orders carry their `shipments` (for a user limited to some warehouses, only those shipping from their warehouses; the `shipments` query is limited the same way), and their `payments`, `amount_paid`, `balance_due` and `payment_status` when the user and token hold `view_payments`.
+
+A product reached through another type (order, purchase order, return, transfer and stock adjustment lines, `Supplier.products`) has only `id`, `name` and `sku` unless the user and token hold `view_products`; every other field is `null`. For that reason `Product.stock`, `is_active` and `has_variants` are nullable. The `product` and `products` queries are unchanged.
+
+An order's `invoice_sent_to` is `null`, over GraphQL and REST, when it is the linked customer record's address (the order had no email of its own) and the user and token do not hold `view_customers`. The response to `POST /orders/{id}/invoice/email` with a `to` always shows the address that was typed.
+
+A return always carries its order's `order_number` and `customer_name`, as over REST. `ReturnOrder.order`, the full sales order, is `null` unless the user and token hold `view_orders` and the user may open that order (an order bound to a warehouse needs that warehouse).
+
+A supplier reached through another type (`Product.suppliers`, `PurchaseOrder.supplier`) always has its name, code and currency, but its contact details, address, website, payment terms, notes and rating are `null` unless the user and token both hold `view_suppliers`.
+
+Over REST, a product embedded in an order, purchase order, stock adjustment or stock audit line, or in a supplier's `products`, is the full product record only when the user and token hold `view_products`; otherwise it has `id`, `name` and `sku`. A transfer or audit line's `variant` is likewise narrowed to `id`, `title` and `sku`.
+
+Over REST, a purchase order's `supplier` is the full supplier record only when the user and token hold `view_suppliers`. Otherwise it has `id`, `name`, `code` and `currency`, plus `email` for a user and token holding `edit_purchase_orders`.
+
+A purchase order's `sent_to` (normally the supplier's email) follows the same rule as that email: it is left out over REST, and `null` over GraphQL, unless the user and token hold `view_suppliers` or `edit_purchase_orders`.
 
 Mutations: `createProduct`, `updateProduct`, `deleteProduct`, `createOrder`, `updateOrder`, `createStockAdjustment`, `requestStockAdjustmentApproval`, `createSupplier`, `updateSupplier`, `createCustomer`, `updateCustomer`, `createReturnOrder`, `approveReturnOrder`, `receiveReturnOrder`, `createStockTransfer`, `completeStockTransfer`, `transitionStockTransfer`, `createPurchaseOrder`, `updatePurchaseOrder`, `receivePurchaseOrder` and `decideApproval`.
 

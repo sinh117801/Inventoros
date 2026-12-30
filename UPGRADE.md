@@ -1,5 +1,95 @@
 # Upgrade Guide
 
+## Upgrading from v3.2.3 to v3.2.4
+
+No migrations, commands or settings. This release narrows what users without the matching
+permission receive, so some users, plugins and integrations will see less than before:
+
+- **Users limited to some warehouses** no longer see orders bound to other warehouses
+  anywhere (order pages, invoices, exports, search, the dashboard, the customer page, REST,
+  GraphQL and MCP); they get a 403 or an error instead. Updating those orders, including
+  header-only `PUT /api/v1/orders/{id}` and GraphQL `updateOrder`, and recording, refunding
+  or voiding their payments is refused. Orders with no warehouse are unaffected. The order
+  page lists only shipments from the user's warehouses, and location labels, location
+  pickers (including the product form) and the dashboard stock figures cover only their
+  warehouses.
+- **Without `view_products`**, products nested in orders, purchase orders, returns,
+  transfers, adjustments, audits and suppliers carry only `id`, `name` and `sku` (variants:
+  `id`, `title`, `sku`) over REST and GraphQL and on the supplier, purchase order,
+  receiving, transfer, stock adjustment, return and stock movement pages. GraphQL
+  `Product.stock`, `is_active` and `has_variants` are now nullable; regenerate strict
+  clients.
+- **GraphQL `ReturnOrder.order`** is null without `view_orders`; use the new `order_number`
+  and `customer_name` fields.
+- **Purchase orders:** PDFs and emails print the supplier's name only unless the sender
+  holds `view_suppliers` or the supplier is the only recipient. `sent_to` is hidden without
+  `view_suppliers` or `edit_purchase_orders`. Plugins calling
+  `DocumentPdfService::purchaseOrder()` or building `PurchaseOrderEmail` themselves must
+  pass `showSupplierContact: true` to keep the contact block.
+- **Customers:** the customer page sends `orders` (a short projection) only with
+  `view_orders`; `invoice_sent_to` is hidden without `view_customers` unless the caller
+  typed the address.
+- **Payments:** REST record, refund and void responses and MCP `record_payment` leave out the
+  order's payment position without `view_payments`.
+- **Other pages:** the stock adjustment page sends `reference` as `{id, number, url}`; the
+  product and customer pages no longer carry `organization`; colleague records are
+  `{id, name}` (emails need `view_users`); the warehouse edit page sends its member list only
+  with `manage_warehouse_users`. Plugins that read other fields from these page props must
+  load them themselves.
+- **MCP:** a refused recipient no longer lists the addresses on file.
+- **Portal contacts:** an organization member's own email is refused on invite and resend.
+  Existing contacts that use a member's address keep access until you revoke them from the
+  customer's page.
+- **Saved exports:** downloading a products, orders or order-lines export needs
+  `view_products` or `view_orders`.
+
+## Upgrading from v3.2.2 to v3.2.3
+
+No migrations, commands or settings. This release fixes four access checks, so some
+users and integrations will see less data than before:
+
+- Users restricted to some warehouses no longer see shipments from other warehouses, or
+  shipments with no warehouse, through REST, GraphQL or MCP. The web order page still
+  lists an order's shipments.
+- Without `view_suppliers`, the purchase order pages, `GET /api/v1/purchase-orders` and
+  the MCP purchase order tool return only the supplier's id, name, code and currency (plus the email for
+  users who can send purchase orders). API tokens need the `view_suppliers` ability as
+  well as the role permission, in REST and GraphQL.
+- The order edit page sends the customer's picker fields only. A plugin page that read
+  other customer fields from the `order.customer` prop must load them itself.
+
+## Upgrading from v3.2.1 to v3.2.2
+
+One migration adds a unique index on batch numbers per product. After updating, run
+once:
+
+```
+php artisan inventoros:batches:ensure-unique-index
+```
+
+If it reports no duplicates, the index is in place and there is nothing else to do. If
+some product already had two batches with the same number, the update still completes:
+it skips the index, renames nothing, and the command (and the log) list each duplicate
+with its batch ids. Rename all but one batch in each group with
+`PUT /api/v1/products/{product}/batches/{batch}` and a new `batch_number`, then run the
+command again. [Tracked stock](docs/features/tracked-stock.md#batch-numbers) has the
+steps. New duplicate numbers are refused either way.
+
+Other changes existing users and integrations may notice:
+
+- Changing a product's tracking type is refused on the web, REST and GraphQL while the
+  product or its variants hold stock or serial or batch records (`422` on
+  `tracking_type`). An explicit `"tracking_type": null` is now a `422`, not a `500`.
+- `inventory:reconcile-tracked-stock --fix` no longer lowers stock unless you add
+  `--allow-decrease`. `TrackedStockReconciliationService::reconcile()` takes an
+  `allowDecrease` argument that defaults to `false`; a plugin that called it to lower
+  stock must pass `true`.
+- Report builder exports that include an order, purchase order or product amount gain
+  a **Currency** column at the end. Existing columns keep their order.
+- Completing a partial transfer no longer moves the product's primary location.
+- A product marked "has variants" with no variants is ordered, bought and reserved as
+  the product itself, so lines for it no longer ask for a variant.
+
 ## Upgrading from v3.2.0 to v3.2.1
 
 No migrations. Two things existing integrations may notice:

@@ -87,6 +87,8 @@
     "Category updated successfully.": "업데이트 완료: 카테고리.",
     "Category deleted successfully.": "삭제 완료: 카테고리.",
     "Product created successfully.": "생성 완료: 상품.",
+    "Opening stock of :count has no serial records yet. Add the serial numbers on the product page; with strict tracked stock on, orders cannot use units that have none.": "초기 재고 :count개에 아직 일련번호 기록이 없습니다. 상품 페이지에서 일련번호를 추가하세요. 엄격한 재고 추적이 켜져 있으면 기록이 없는 단위는 주문에 사용할 수 없습니다.",
+    "Opening stock of :count has no batch records yet. Add the batches on the product page; with strict tracked stock on, orders cannot use units that have none.": "초기 재고 :count개에 아직 배치 기록이 없습니다. 상품 페이지에서 배치를 추가하세요. 엄격한 재고 추적이 켜져 있으면 기록이 없는 단위는 주문에 사용할 수 없습니다.",
     "Product updated successfully.": "업데이트 완료: 상품.",
     "Product duplicated successfully.": "복제 완료: 상품.",
     "Product deleted successfully.": "삭제 완료: 상품.",
@@ -334,6 +336,7 @@
     "This product holds stock of its own (on hand, in a location or reserved). Bring it to zero with a stock adjustment before selling it by variant.": "이 제품에는 자체 재고(보유, 위치 내 또는 예약됨)가 있습니다. 옵션별로 판매하기 전에 재고 조정으로 0으로 만드세요.",
     "Variant :variant still holds stock (on hand, in a location or reserved). Bring it to zero with a stock adjustment before removing it or turning variants off.": "옵션 :variant에 아직 재고(보유, 위치 내 또는 예약됨)가 있습니다. 제거하거나 옵션을 끄기 전에 재고 조정으로 0으로 만드세요.",
     "This variant holds stock, so it cannot be deleted or deactivated. Move its stock or adjust it to zero first.": "이 옵션에는 재고가 있어 삭제하거나 비활성화할 수 없습니다. 먼저 재고를 옮기거나 재고 조정으로 0으로 만드세요.",
+    "The tracking type cannot change while the product has stock or serial or batch records.": "제품에 재고나 일련번호 또는 배치 기록이 있는 동안에는 추적 방식을 변경할 수 없습니다.",
     "Not enough free disk space to update safely: about :needed is needed and :free is free. Nothing was changed. Free up space (old backups in storage/app/backups, for example) and try again.": "안전하게 업데이트할 디스크 여유 공간이 부족합니다: 약 :needed 이(가) 필요하지만 여유 공간은 :free 입니다. 아무것도 변경되지 않았습니다. 공간을 확보한 후 (예: storage/app/backups 의 오래된 백업) 다시 시도하세요.",
     "Uploading, installing, updating or activating a plugin needs an administrator, because plugin code runs for every organization on this installation.": "플러그인 코드는 이 설치의 모든 조직에서 실행되므로 플러그인을 업로드, 설치, 업데이트 또는 활성화하려면 관리자가 필요합니다.",
     "plugin.json names the plugin \":declared\", but the package contains \":slug\". The folder name is the plugin's slug.": "plugin.json에는 플러그인 \":declared\"(으)로 되어 있지만 패키지에는 \":slug\"이(가) 들어 있습니다. 폴더 이름이 플러그인의 슬러그입니다.",
@@ -361,5 +364,8 @@
     "uppercase letters, digits, spaces and - . $ / + % (up to 43)": "대문자, 숫자, 공백 및 - . $ / + % (최대 43자)",
     "Choose an active product in this organization.": "이 조직의 활성 제품을 선택하세요.",
     "Choose an active variant belonging to this product.": "이 제품의 활성 옵션을 선택하세요.",
-    "A kit is sold without a variant.": "키트는 옵션 없이 판매됩니다."
+    "A kit is sold without a variant.": "키트는 옵션 없이 판매됩니다.",
+    "Invoice :number emailed to :to.": "청구서 :number을(를) :to(으)로 보냈습니다.",
+    "Invoice :number emailed to the customer's address on file.": "청구서 :number을(를) 등록된 고객 주소로 보냈습니다.",
+    "This address belongs to a member of your organization and cannot be a portal contact.": "이 주소는 조직 구성원의 주소이므로 포털 연락처로 사용할 수 없습니다."
 }
