@@ -20,11 +20,14 @@ enum SecurityEvent: string
     case LOGIN_FAILED = 'auth.failed';
     case LOCKOUT = 'auth.lockout';
     case PASSWORD_CHECK_FAILED = 'auth.password_check_failed';
+    case PASSWORD_CHECK_LOCKED = 'auth.password_check_locked';
     case PASSWORD_RESET_REQUESTED = 'auth.password_reset_requested';
     case PASSWORD_RESET = 'auth.password_reset';
     case TWO_FACTOR_ENABLED = 'two_factor.enabled';
     case TWO_FACTOR_DISABLED = 'two_factor.disabled';
     case TWO_FACTOR_FAILED = 'two_factor.failed';
+    case SIGN_IN_UNLOCKED = 'auth.sign_in_unlocked';
+    case TWO_FACTOR_UNLOCKED = 'two_factor.unlocked';
     case API_TOKEN_CREATED = 'api_token.created';
     case API_TOKEN_REVOKED = 'api_token.revoked';
     case PERMISSION_DENIED = 'authz.denied';
@@ -38,8 +41,10 @@ enum SecurityEvent: string
     case ROLE_DELETED = 'role.deleted';
     case PORTAL_LOGIN = 'portal.login';
     case PORTAL_LOGIN_FAILED = 'portal.failed';
+    case PORTAL_LOCKOUT = 'portal.lockout';
     case PORTAL_INVITE_SENT = 'portal.invite_sent';
     case PORTAL_ACCESS_REVOKED = 'portal.access_revoked';
+    case PORTAL_SIGN_IN_UNLOCKED = 'portal.sign_in_unlocked';
     case ORGANIZATION_SWITCHED = 'organization.switched';
     case ORGANIZATION_CREATED = 'organization.created';
     case ORGANIZATION_STATUS_CHANGED = 'organization.status_changed';
@@ -69,6 +74,8 @@ enum SecurityEvent: string
     case WEBHOOK_DELETED = 'webhook.deleted';
     case SHIPPING_SETTINGS_CHANGED = 'settings.shipping_changed';
     case EXCHANGE_RATE_SETTINGS_CHANGED = 'settings.exchange_rates_changed';
+    case FAILED_JOB_RETRIED = 'queue.failed_job_retried';
+    case FAILED_JOB_DELETED = 'queue.failed_job_deleted';
 
     /**
      * Human-readable label for display.
@@ -81,11 +88,14 @@ enum SecurityEvent: string
             self::LOGIN_FAILED => 'Failed sign-in',
             self::LOCKOUT => 'Sign-in locked out',
             self::PASSWORD_CHECK_FAILED => 'Wrong password when confirming identity',
+            self::PASSWORD_CHECK_LOCKED => 'Identity confirmation locked after wrong passwords',
             self::PASSWORD_RESET_REQUESTED => 'Password reset requested',
             self::PASSWORD_RESET => 'Password reset completed',
             self::TWO_FACTOR_ENABLED => 'Two-factor enabled',
             self::TWO_FACTOR_DISABLED => 'Two-factor disabled',
             self::TWO_FACTOR_FAILED => 'Two-factor challenge failed',
+            self::SIGN_IN_UNLOCKED => 'Sign-in limit cleared',
+            self::TWO_FACTOR_UNLOCKED => 'Two-factor lockout cleared',
             self::API_TOKEN_CREATED => 'API token created',
             self::API_TOKEN_REVOKED => 'API token revoked',
             self::PERMISSION_DENIED => 'Permission denied',
@@ -99,8 +109,10 @@ enum SecurityEvent: string
             self::ROLE_DELETED => 'Role deleted',
             self::PORTAL_LOGIN => 'Customer portal sign-in',
             self::PORTAL_LOGIN_FAILED => 'Failed customer portal sign-in',
+            self::PORTAL_LOCKOUT => 'Customer portal sign-in locked out',
             self::PORTAL_INVITE_SENT => 'Customer portal invitation sent',
             self::PORTAL_ACCESS_REVOKED => 'Customer portal access revoked',
+            self::PORTAL_SIGN_IN_UNLOCKED => 'Customer portal sign-in limit cleared',
             self::ORGANIZATION_SWITCHED => 'Switched organization',
             self::ORGANIZATION_CREATED => 'Organization created',
             self::ORGANIZATION_STATUS_CHANGED => 'Organization status changed',
@@ -130,6 +142,8 @@ enum SecurityEvent: string
             self::WEBHOOK_DELETED => 'Webhook deleted',
             self::SHIPPING_SETTINGS_CHANGED => 'Shipping settings changed',
             self::EXCHANGE_RATE_SETTINGS_CHANGED => 'Exchange rate settings changed',
+            self::FAILED_JOB_RETRIED => 'Failed job retried',
+            self::FAILED_JOB_DELETED => 'Failed job deleted',
         };
     }
 

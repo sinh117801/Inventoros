@@ -5,15 +5,19 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Scanning;
 
 use App\Domains\Catalog\Services\BarcodeService;
+use App\Domains\Fulfillment\Models\Shipment;
 use App\Domains\Organizations\Enums\Permission;
 use App\Domains\Organizations\Models\User;
+use App\Domains\Sales\Models\Order;
 use App\Domains\Scanning\Models\Scan;
 use App\Domains\Scanning\Models\ScanSession;
 use App\Domains\Scanning\Support\Commands;
 use App\Domains\Scanning\Support\PendingUndo;
 use App\Domains\Scanning\Support\StationPermissions;
+use App\Domains\Stock\Services\WarehouseAccessService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -92,11 +96,14 @@ final class StationPageController extends Controller
             ->limit(self::HISTORY_LIMIT)
             ->get();
         $undoStates = PendingUndo::states($scans);
+        $resolvable = $this->resolvable($user, $scans);
         $scans = $scans
             ->map(fn (Scan $scan) => $scan->toStation($undoStates[$scan->id] ?? null) + [
                 'user' => $scan->user?->name,
                 'session_id' => $scan->scan_session_id,
-            ])
+            ] + (in_array($scan->id, $resolvable, true) ? [
+                'resolve_url' => route('scan.sessions.unreadable.serial', ['session' => $scan->scan_session_id, 'scan' => $scan->id]),
+            ] : []))
             ->all();
 
         return Inertia::render('Scanning/History', [
@@ -107,6 +114,69 @@ final class StationPageController extends Controller
             'openSessions' => $user->isAdmin() ? $this->openSessions($user) : [],
             'stationUrl' => route('scan.station'),
         ]);
+    }
+
+    /**
+     * Units verified without their serial whose serial this user may record
+     * now: the verification is finished, the scan is not undone and nothing
+     * recorded its serial yet. The server checks everything again.
+     *
+     * @param  Collection<int, Scan>  $scans
+     * @return list<int> scan ids
+     */
+    private function resolvable(User $user, Collection $scans): array
+    {
+        if (! $user->hasPermission(Permission::VERIFY_WITHOUT_SERIAL) || ! $user->hasPermission('edit_products')) {
+            return [];
+        }
+
+        $overrides = $scans->filter(fn (Scan $scan) => $scan->action === 'verify'
+            && $scan->outcome === Scan::RECORDED
+            && $scan->undone_at === null
+            && ($scan->undo_data['unreadable'] ?? false));
+        if ($overrides->isEmpty()) {
+            return [];
+        }
+
+        $sessions = ScanSession::forOrganization((int) $user->organization_id)
+            ->whereIn('id', $overrides->pluck('scan_session_id')->unique()->all())
+            ->where('status', ScanSession::COMPLETED)
+            ->get(['id', 'organization_id', 'workflow', 'reference_type', 'reference_id'])
+            ->filter(fn (ScanSession $session) => StationPermissions::allows($user, $session->workflow, $session->reference_type)
+                && $this->canAccessDocument($user, $session))
+            ->keyBy('id');
+
+        $resolved = Scan::forOrganization((int) $user->organization_id)
+            ->whereIn('scan_session_id', $sessions->keys()->all())
+            ->where('action', 'resolve_serial')
+            ->where('outcome', '!=', Scan::REFUSED)
+            ->where('effect_type', 'scan')
+            ->pluck('effect_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        return $overrides
+            ->filter(fn (Scan $scan) => $sessions->has($scan->scan_session_id) && ! in_array($scan->id, $resolved, true))
+            ->map(fn (Scan $scan) => (int) $scan->id)
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The warehouse rule the station applies to a session's document.
+     */
+    private function canAccessDocument(User $user, ScanSession $session): bool
+    {
+        $access = app(WarehouseAccessService::class);
+        if (! $access->isRestricted($user)) {
+            return true;
+        }
+
+        $model = $session->reference_type === 'shipment' ? Shipment::class : Order::class;
+
+        return $access->canAccessDocument($user, $model::withoutGlobalScopes()
+            ->where('organization_id', $session->organization_id)
+            ->find($session->reference_id));
     }
 
     /**

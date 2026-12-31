@@ -44,6 +44,27 @@ final class DockerDeploymentDefaultsTest extends TestCase
         }
     }
 
+    /**
+     * A floating base tag rebuilds a release on whatever image it points to
+     * that day. The digest is written literally because Dependabot cannot
+     * follow an ARG in FROM; it bumps the digest instead.
+     */
+    public function test_the_base_image_is_pinned_by_digest_and_kept_up_to_date(): void
+    {
+        $dockerfile = (string) file_get_contents(base_path('Dockerfile'));
+
+        $this->assertMatchesRegularExpression('/^FROM dunglas\/frankenphp:1-php(\d+\.\d+)@sha256:[0-9a-f]{64} AS base$/m', $dockerfile);
+        preg_match('/^FROM dunglas\/frankenphp:1-php(\d+\.\d+)@/m', $dockerfile, $from);
+        preg_match('/^ARG PHP_VERSION=(\S+)$/m', $dockerfile, $arg);
+        $this->assertSame($from[1], $arg[1] ?? null, 'ARG PHP_VERSION must name the PHP of the pinned base image.');
+        $this->assertDoesNotMatchRegularExpression('/^FROM [^\n]*\$\{?PHP_VERSION/m', $dockerfile);
+
+        $updates = Yaml::parseFile(base_path('.github/dependabot.yml'))['updates'];
+        $docker = collect($updates)->firstWhere('package-ecosystem', 'docker');
+        $this->assertNotNull($docker, 'Dependabot must watch the Dockerfile base image.');
+        $this->assertSame('/', $docker['directory'] ?? null);
+    }
+
     public function test_the_image_health_check_follows_server_name(): void
     {
         $dockerfile = file_get_contents(base_path('Dockerfile'));
@@ -51,6 +72,32 @@ final class DockerDeploymentDefaultsTest extends TestCase
         $this->assertMatchesRegularExpression('/HEALTHCHECK[^\n]*\\\\\n\s+CMD \["inventoros-healthcheck"\]/', $dockerfile);
         $this->assertStringContainsString('docker/healthcheck.sh /usr/local/bin/inventoros-healthcheck', $dockerfile);
         $this->assertStringContainsString('SERVER_NAME', file_get_contents(base_path('docker/healthcheck.sh')));
+    }
+
+    /**
+     * The app migrates before it serves /up. Failed probes inside the start
+     * period do not count, and the container turns healthy at the first
+     * probe that passes, so a long start period only matters when a
+     * migration is slow: it must not get the container killed or its worker
+     * and scheduler left unstarted.
+     */
+    public function test_a_slow_migration_has_ten_minutes_before_health_checks_count(): void
+    {
+        $dockerfile = (string) file_get_contents(base_path('Dockerfile'));
+        $this->assertMatchesRegularExpression('/HEALTHCHECK [^\n]*--start-period=600s/', $dockerfile);
+
+        $prod = $this->compose('docker-compose.prod.yml')['services']['app']['healthcheck'] ?? [];
+        $this->assertSame(['CMD', 'inventoros-healthcheck'], $prod['test'] ?? null);
+        $this->assertSame('600s', $prod['start_period'] ?? null);
+
+        $coolify = $this->compose('deploy/coolify/docker-compose.yml')['services']['app']['healthcheck'] ?? [];
+        $this->assertSame('600s', $coolify['start_period'] ?? null);
+
+        // The installer waits at least as long before it reports a failure.
+        $installer = (string) file_get_contents(base_path('scripts/install.sh'));
+        $this->assertMatchesRegularExpression('/^HEALTH_TIMEOUT="\$\{INVENTOROS_HEALTH_TIMEOUT:-(\d+)\}"$/m', $installer);
+        preg_match('/^HEALTH_TIMEOUT="\$\{INVENTOROS_HEALTH_TIMEOUT:-(\d+)\}"$/m', $installer, $match);
+        $this->assertGreaterThanOrEqual(600, (int) $match[1]);
     }
 
     public function test_prod_secure_cookie_default_follows_the_request_scheme(): void

@@ -26,6 +26,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $notes
  * @property \Illuminate\Support\Carbon|null $completed_at
  * @property bool $complete_on_approval completed as soon as its approval is granted (scan station moves)
+ * @property string|null $approval_kind null for approval before the move; 'review' for a move that posted and is reviewed afterwards
+ * @property int|null $reversal_transfer_id the transfer that moved the goods back when its review was rejected
+ * @property int|null $undo_transfer_id the transfer that undid this reviewed move at the scan station
  * @property \Illuminate\Support\Carbon|null $created_at
  * @property \Illuminate\Support\Carbon|null $updated_at
  * @property-read \App\Domains\Organizations\Models\Organization $organization
@@ -73,6 +76,36 @@ class StockTransfer extends Model
     public const APPROVAL_APPROVED = 'approved';
 
     public const APPROVAL_REJECTED = 'rejected';
+
+    /**
+     * approval_kind of a scan station move that posted at once and waits for
+     * review (ApprovalSettings::TRANSFERS_REVIEW_AFTER). Approving it
+     * acknowledges it; rejecting it reverses it with a second transfer. Null
+     * means an ordinary approval, given before the transfer moves.
+     */
+    public const KIND_REVIEW = 'review';
+
+    /**
+     * Where a transfer was created, as StockTransferService::create() is
+     * told by its caller (never by request data). Decides whether it is held
+     * for approval: a station move is reviewed afterwards in review-after
+     * mode, and a reversal is never held.
+     */
+    public const ORIGIN_MANUAL = 'manual';
+
+    public const ORIGIN_STATION = 'station';
+
+    public const ORIGIN_REVERSAL = 'reversal';
+
+    public const ORIGINS = [self::ORIGIN_MANUAL, self::ORIGIN_STATION, self::ORIGIN_REVERSAL];
+
+    /**
+     * Set by the approval that decided this instance: true when approving it
+     * also booked it (a scan station move). Never an attribute, so it is not
+     * saved, serialized or passed to hooks, and a transfer read back from the
+     * database has it false.
+     */
+    public bool $bookedByApproval = false;
 
     protected function casts(): array
     {
@@ -162,11 +195,42 @@ class StockTransfer extends Model
     }
 
     /**
+     * The transfer that reversed this one when its review was rejected.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo<\App\Domains\Stock\Models\StockTransfer, $this>
+     */
+    public function reversalTransfer(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'reversal_transfer_id');
+    }
+
+    /**
+     * The transfer that undid this reviewed move at the scan station. While
+     * it stands, rejecting the review must not move the goods back again.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo<\App\Domains\Stock\Models\StockTransfer, $this>
+     */
+    public function undoTransfer(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'undo_transfer_id');
+    }
+
+    /**
+     * Whether this is a move that posted at once and is reviewed afterwards.
+     */
+    public function isReview(): bool
+    {
+        return $this->approval_kind === self::KIND_REVIEW;
+    }
+
+    /**
      * Whether shipping or completing this transfer still waits on approval.
+     * A review never does: its goods have already moved.
      */
     public function awaitsApproval(): bool
     {
-        return in_array($this->approval_status, [self::APPROVAL_PENDING, self::APPROVAL_REJECTED], true);
+        return ! $this->isReview()
+            && in_array($this->approval_status, [self::APPROVAL_PENDING, self::APPROVAL_REJECTED], true);
     }
 
     /**

@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\AccountSettingsController;
 use App\Http\Controllers\Admin\ActivityLogController;
 use App\Http\Controllers\Admin\ApiTokenController;
 use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\FailedJobsController;
 use App\Http\Controllers\Admin\OrganizationInvitationController;
 use App\Http\Controllers\Admin\OrganizationLogoController;
 use App\Http\Controllers\Admin\OrganizationMemberController;
@@ -99,6 +100,14 @@ Route::prefix('settings')->name('settings.')->group(function () {
     Route::get('/storage', [StorageSettingsController::class, 'index'])->name('storage.index');
     Route::post('/storage/check', [StorageSettingsController::class, 'check'])->middleware('throttle:6,1')->name('storage.check');
 
+    // Failed queue jobs of the whole installation, so gated like updates.
+    Route::prefix('failed-jobs')->name('failed-jobs.')->middleware(['permission:manage_organization', EnsureUpdateAdministrator::class])->group(function () {
+        Route::get('/', [FailedJobsController::class, 'index'])->name('index');
+        Route::post('/retry-all', [FailedJobsController::class, 'retryAll'])->name('retry-all');
+        Route::post('/{uuid}/retry', [FailedJobsController::class, 'retry'])->where('uuid', '[A-Za-z0-9-]+')->name('retry');
+        Route::delete('/{uuid}', [FailedJobsController::class, 'destroy'])->where('uuid', '[A-Za-z0-9-]+')->name('destroy');
+    });
+
     // Organization Settings
     Route::prefix('organization')->name('organization.')->middleware('permission:view_settings')->group(function () {
         Route::get('/', [OrganizationSettingsController::class, 'index'])->name('index');
@@ -108,6 +117,7 @@ Route::prefix('settings')->name('settings.')->group(function () {
         Route::patch('/regional', [OrganizationSettingsController::class, 'updateRegional'])->middleware('permission:manage_organization')->name('update.regional');
         Route::patch('/approvals', [OrganizationSettingsController::class, 'updateApprovals'])->middleware('permission:manage_organization')->name('update.approvals');
         Route::patch('/backorders', [OrganizationSettingsController::class, 'updateBackorders'])->middleware('permission:manage_organization')->name('update.backorders');
+        Route::patch('/scanning', [OrganizationSettingsController::class, 'updateScanning'])->middleware('permission:manage_organization')->name('update.scanning');
         Route::patch('/portal', [OrganizationSettingsController::class, 'updatePortal'])->middleware('permission:manage_organization')->name('update.portal');
 
         // Organization users are managed in /users; keep old links working.
@@ -179,8 +189,10 @@ Route::get('/activity-log/export', [ActivityLogController::class, 'export'])
 Route::prefix('admin/update')->name('admin.update.')->middleware(['permission:manage_organization', EnsureUpdateAdministrator::class])->group(function () {
     Route::get('/', [UpdateController::class, 'index'])->name('index');
     Route::get('/check', [UpdateController::class, 'check'])->name('check');
+    Route::get('/status', [UpdateController::class, 'status'])->name('status');
     Route::post('/prepare', [UpdateController::class, 'prepare'])->name('prepare');
     Route::post('/perform', [UpdateController::class, 'update'])->name('perform');
+    Route::post('/withdraw', [UpdateController::class, 'withdraw'])->name('withdraw');
     Route::post('/backup', [UpdateController::class, 'backup'])->name('backup');
     Route::get('/backups', [UpdateController::class, 'listBackups'])->name('backups.list');
     Route::post('/restore', [UpdateController::class, 'restore'])->name('restore');

@@ -8,6 +8,7 @@ use App\Services\Update\BackupService;
 use App\Services\Update\DatabaseBackupFailedException;
 use App\Services\Update\FileUpdateService;
 use App\Services\Update\GitHubReleaseService;
+use App\Services\Update\UpdateState;
 use App\Services\UpdateService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
@@ -105,7 +106,7 @@ final class UpdateServiceRollbackTest extends TestCase
     public function test_a_failing_up_does_not_hide_why_the_update_failed(): void
     {
         Artisan::shouldReceive('call')->andReturn(0)->byDefault();
-        Artisan::shouldReceive('call')->with('up')->andThrow(new \RuntimeException('cannot bring app up'));
+        Artisan::shouldReceive('call')->with('up', [])->andThrow(new \RuntimeException('cannot bring app up'));
 
         $github = Mockery::mock(GitHubReleaseService::class);
         $backups = Mockery::mock(BackupService::class);
@@ -133,8 +134,11 @@ final class UpdateServiceRollbackTest extends TestCase
     public function test_update_is_blocked_when_another_update_holds_the_lock(): void
     {
         // A concurrent update must fail fast without touching the installation.
+        // A live update holds both the cache lock and the run lock.
         $held = Cache::lock('inventoros:update', 900);
         $this->assertTrue($held->get());
+        $running = new UpdateState;
+        $this->assertTrue($running->acquireRunLock());
 
         try {
             $github = Mockery::mock(GitHubReleaseService::class);
@@ -149,6 +153,7 @@ final class UpdateServiceRollbackTest extends TestCase
             $this->assertFalse($result['success']);
             $this->assertSame('update_in_progress', $result['error']);
         } finally {
+            $running->releaseRunLock();
             $held->release();
         }
     }
@@ -186,7 +191,7 @@ final class UpdateServiceRollbackTest extends TestCase
     {
         // Backup failure changes no live files/schema, so maintenance ends.
         Artisan::shouldReceive('call')->with('down', Mockery::any())->once()->andReturn(0);
-        Artisan::shouldReceive('call')->with('up')->once()->andReturn(0);
+        Artisan::shouldReceive('call')->with('up', [])->once()->andReturn(0);
 
         $github = Mockery::mock(GitHubReleaseService::class);
         $backups = Mockery::mock(BackupService::class);
@@ -252,6 +257,7 @@ final class UpdateServiceRollbackTest extends TestCase
     {
         Artisan::shouldReceive('call')->with('down', Mockery::any())->once()->andReturn(0);
         Artisan::shouldReceive('call')->with('up')->never();
+        Artisan::shouldReceive('call')->with('up', Mockery::any())->never();
 
         $github = Mockery::mock(GitHubReleaseService::class);
         $backups = Mockery::mock(BackupService::class);

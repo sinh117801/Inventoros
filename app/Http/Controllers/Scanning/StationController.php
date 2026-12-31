@@ -175,13 +175,55 @@ final class StationController extends Controller
         return $this->scanResponse($user, $original->session, $result);
     }
 
+    /**
+     * Record the serial of a unit a finished verification took without it
+     * (Unreadable). Any user of the organization with the permissions
+     * StationService::resolveUnreadable() checks may do it, not only the one
+     * who verified.
+     */
+    public function resolveUnreadable(Request $request, int $session, int $scan): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'client_id' => ['nullable', 'string', 'max:64', 'regex:/^[A-Za-z0-9_-]+$/'],
+            'serial_id' => ['nullable', 'integer', 'required_without:serial'],
+            'serial' => ['nullable', 'string', 'max:255', 'required_without:serial_id'],
+        ]);
+
+        $model = ScanSession::forOrganization((int) $user->organization_id)->findOrFail($session);
+        $original = Scan::forOrganization((int) $user->organization_id)->where('scan_session_id', $model->id)->findOrFail($scan);
+
+        try {
+            $result = $this->station->resolveUnreadable($user, $model, $original, [
+                // Without one, a repeat is not recognised but is refused as
+                // already recorded.
+                'client_id' => $validated['client_id'] ?? 'resolve-'.bin2hex(random_bytes(12)),
+            ] + $validated);
+        } catch (StationRefusal $e) {
+            return $this->refused($e->getMessage(), refusalCode: $e->refusalCode);
+        }
+
+        return $this->scanResponse($user, $model, $result);
+    }
+
+    /**
+     * Finish a session. A verification may ask to record the free serials it
+     * scanned on their order lines (record_serials, "Record scanned serials");
+     * without it, Verify changes nothing in core.
+     */
     public function complete(Request $request, int $session): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
 
+        $validated = $request->validate([
+            'record_serials' => ['nullable', 'boolean'],
+        ]);
+
         try {
-            $model = $this->station->complete($user, $this->ownSession($user, $session));
+            $model = $this->station->complete($user, $this->ownSession($user, $session), (bool) ($validated['record_serials'] ?? false));
         } catch (StationRefusal $e) {
             return $this->refused($e->getMessage(), $e->rescan, $e->refusalCode);
         }
@@ -288,6 +330,12 @@ final class StationController extends Controller
             ],
             'history' => $this->history($user, $session),
         ];
+
+        // A verification says how many free serials it scanned, which "Record
+        // scanned serials" on Done would write, and whether this user may.
+        if ($session->workflow === 'verify' && $session->isOpen()) {
+            $state['session']['record_serials'] = $this->trackedUnits->recordableSerials($user, $session);
+        }
 
         if ($session->reference_type === 'purchase_order') {
             $state['purchase_order_lines'] = PurchaseOrderItem::query()

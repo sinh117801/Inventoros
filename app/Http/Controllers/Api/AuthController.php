@@ -56,10 +56,12 @@ class AuthController extends Controller
 
         // Besides the per-address route limit, wrong passwords are limited per
         // account (shared with the web sign-in), whatever the client address.
+        // The attempt is counted before the password is checked, so requests
+        // sent in parallel cannot all pass the check; success clears it.
         $account = app(AccountLoginLimiter::class);
         $email = (string) $request->input('email');
 
-        if ($account->tooManyFailures($email)) {
+        if (! $account->countAttempt($email)) {
             event(new Lockout($request));
             $seconds = $account->secondsUntilAvailable($email);
 
@@ -83,7 +85,6 @@ class AuthController extends Controller
             // Same event the web guard fires, so API sign-in failures reach the
             // security log and failed-login alerts. Only the email is passed.
             event(new Failed('sanctum', $user, ['email' => (string) $request->email]));
-            $account->recordFailure($email);
 
             throw ValidationException::withMessages([
                 'email' => ['The provided credentials are incorrect.'],
@@ -145,15 +146,16 @@ class AuthController extends Controller
         $verifier = app(TwoFactorVerifier::class);
 
         // One failure budget per account, shared with the web challenge, so
-        // spreading guesses over many client IPs does not help. A valid
-        // recovery code still works while locked out, so someone holding only
-        // the password cannot keep the owner out.
-        $lockedOut = $verifier->tooManyFailures($user);
+        // spreading guesses over many client IPs does not help. Each attempt
+        // is counted before its code is checked, so parallel guesses cannot
+        // overshoot it. A valid recovery code still works while locked out,
+        // so someone holding only the password cannot keep the owner out.
         $lockout = fn () => new ThrottleRequestsException($verifier->lockoutMessage($user), null, [
             'Retry-After' => $verifier->secondsUntilUnlocked($user),
         ]);
 
         if ($request->filled('recovery_code')) {
+            $lockedOut = ! $verifier->countAttempt($user);
             $matched = false;
 
             DB::transaction(function () use ($user, $request, &$matched) {
@@ -181,7 +183,6 @@ class AuthController extends Controller
 
             if (! $matched) {
                 app(SecurityEventLogger::class)->record(SecurityEvent::TWO_FACTOR_FAILED, $user, $user, ['method' => 'recovery_code', 'guard' => 'sanctum']);
-                $verifier->recordFailure($user);
 
                 if ($lockedOut) {
                     throw $lockout();
@@ -197,10 +198,6 @@ class AuthController extends Controller
             return;
         }
 
-        if ($lockedOut) {
-            throw $lockout();
-        }
-
         $code = $request->input('code');
         if (! $code) {
             throw ValidationException::withMessages([
@@ -208,10 +205,16 @@ class AuthController extends Controller
             ]);
         }
 
+        if (! $verifier->countAttempt($user)) {
+            throw $lockout();
+        }
+
         $result = $verifier->checkTotp($user, (string) $code);
 
-        // A code that was already used is not a guess: no failure is counted.
+        // A code that was already used is not a guess: its count is given back.
         if ($result === TwoFactorVerifier::TOTP_REPLAYED) {
+            $verifier->uncountAttempt($user);
+
             throw ValidationException::withMessages([
                 'code' => [TwoFactorVerifier::REPLAY_MESSAGE],
             ]);
@@ -219,7 +222,6 @@ class AuthController extends Controller
 
         if ($result !== TwoFactorVerifier::TOTP_ACCEPTED) {
             app(SecurityEventLogger::class)->record(SecurityEvent::TWO_FACTOR_FAILED, $user, $user, ['method' => 'totp', 'guard' => 'sanctum']);
-            $verifier->recordFailure($user);
 
             throw ValidationException::withMessages([
                 'code' => ['The provided two-factor code is invalid.'],
@@ -339,7 +341,21 @@ class AuthController extends Controller
             ]);
         }
 
-        $token = $user->createToken($request->name, $abilities, $this->mintedTokenExpiry($request));
+        // The minted token remembers the token that minted it (never a value
+        // from the request), so revoking that token revokes this one too.
+        // A session caller (the browser) has no token, so no parent.
+        $caller = $user->currentAccessToken();
+        $parentId = $caller instanceof PersonalAccessToken && $caller->exists ? (int) $caller->getKey() : null;
+
+        $token = DB::transaction(function () use ($user, $request, $abilities, $parentId) {
+            $token = $user->createToken($request->name, $abilities, $this->mintedTokenExpiry($request));
+
+            if ($parentId !== null) {
+                $token->accessToken->forceFill(['parent_token_id' => $parentId])->save();
+            }
+
+            return $token;
+        });
 
         return response()->json([
             'message' => 'Token created successfully',

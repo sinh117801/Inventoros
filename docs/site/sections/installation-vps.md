@@ -1,4 +1,6 @@
-This guide installs Inventoros from source on a VPS with full root access. Examples cover Ubuntu 22.04+, CentOS / RHEL, and Debian, then the scheduler and queue worker, SSL and firewall setup. Inventoros needs PHP 8.4.1 or newer (8.4 and 8.5) and Node.js 22.12 or newer to build the frontend.
+This guide installs Inventoros from source on a VPS with full root access. Examples cover Ubuntu 22.04+, CentOS / RHEL, and Debian, then the scheduler and queue worker, SSL and firewall setup. Inventoros needs PHP 8.4.1 or newer (8.4 and 8.5), Node.js 22.12 or newer to build the frontend, and MySQL 8.4+, MariaDB 10.11+ or PostgreSQL 15+.
+
+Distribution packages are often older than that. Ubuntu's `mysql-server` package is MySQL 8.0, so on Ubuntu either add [MySQL's APT repository](https://dev.mysql.com/downloads/repo/apt/) before installing it, or on Ubuntu 24.04 use its MariaDB (10.11) or PostgreSQL (16) packages instead. On any system, check the version with `mysql --version` (or `psql --version`) before creating the database.
 
 ## Ubuntu 22.04+
 
@@ -279,7 +281,7 @@ curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt install -y nodejs
 ```
 
-6. Set up the MariaDB database:
+6. Set up the MariaDB database (Debian 12 ships MariaDB 10.11; older Debian releases need [MariaDB's repository](https://mariadb.org/download/?t=repo-config)):
 
 ```bash
 sudo mysql_secure_installation
@@ -338,11 +340,36 @@ running. Database, Redis and Beanstalkd queues default to 660 seconds; keep any
 visibility timeout above 600 seconds in AWS. After changing these settings,
 rebuild the configuration cache and restart workers.
 
+A queued export or order import that times out or fails with an error is not
+tried again: the person who started it is told after that one attempt. An export
+whose worker was killed, for example when PHP runs out of memory, is marked
+failed when the queue takes it up again (after the retry window above).
+
 Large exports are written to `EXPORT_DISK` and can be downloaded for
 `EXPORT_RETENTION_DAYS` (default 7) after they finish. After that the download
 link reports the export as expired, and the nightly `exports:prune` command
 deletes the file and its record, at most 1000 per run. Set
 `EXPORT_RETENTION_DAYS=0` to keep exports forever.
+
+Product, order and user exports are written to the file a row at a time, so
+the memory they need does not grow with the number of rows: a 50,000-line order
+export finishes within a 192 MB PHP memory limit.
+
+Imports, report exports and the activity log export still hold the whole
+spreadsheet in memory (`EXCEL_CACHE_DRIVER=memory`, the default). You can opt in
+to `EXCEL_CACHE_DRIVER=batch`, which moves cells above 60,000 to the store named
+by `EXCEL_CACHE_STORAGE` (default `excel`, files in
+`storage/framework/cache/excel`). That saves memory but writes one file per cell
+above the limit, so check free disk space and inodes first, and expect a large
+spreadsheet to be slow enough to hit the job's 10-minute timeout. Cell files are
+removed when the workbook is done; `exports:prune` also deletes any older than a
+day.
+
+The scheduler also deletes failed queue jobs older than 30 days every night
+(`queue:prune-failed`; set `QUEUE_FAILED_PRUNE_HOURS` to keep them longer or
+shorter, and retry a job with `php artisan queue:retry` before then), and the
+expired rows of the database cache store (`cache:prune-expired-rows`), which
+the cache otherwise removes only when the same key is read again.
 
 ## SSL certificate
 

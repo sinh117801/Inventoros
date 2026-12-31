@@ -19,6 +19,7 @@ const props = defineProps({
     user: Object,
     approvalSettings: { type: Object, default: () => ({}) },
     backorderSettings: { type: Object, default: () => ({}) },
+    scanningSettings: { type: Object, default: () => ({}) },
     canManageOrganization: { type: Boolean, default: false },
     can: { type: Object, default: () => ({ manageOrganization: false, viewUsers: false }) },
     portal: { type: Object, default: () => ({ enabled: false, login_url: null }) },
@@ -96,6 +97,7 @@ const approvalsForm = useForm({
     stock_adjustments_quantity_threshold: props.approvalSettings.stock_adjustments_quantity_threshold ?? '',
     stock_adjustments_value_threshold: props.approvalSettings.stock_adjustments_value_threshold ?? '',
     stock_transfers_enabled: !!props.approvalSettings.stock_transfers_enabled,
+    stock_transfers_mode: props.approvalSettings.stock_transfers_mode === 'review_after' ? 'review_after' : 'before',
     admins_can_self_approve: props.approvalSettings.admins_can_self_approve ?? true,
     orders_enabled: !!props.approvalSettings.orders_enabled,
 });
@@ -122,6 +124,16 @@ const submitBackorders = () => {
     backordersForm.patch(route('settings.organization.update.backorders'), { preserveScroll: true });
 };
 
+// Scan station. verify_serial_substitution: Verify may record a free serial
+// it scanned on the order line ("Record scanned serials" on Done).
+const scanningForm = useForm({
+    verify_serial_substitution: props.scanningSettings.verify_serial_substitution !== false,
+});
+
+const submitScanning = () => {
+    scanningForm.patch(route('settings.organization.update.scanning'), { preserveScroll: true });
+};
+
 const toggleRow = 'flex items-start gap-3 min-h-11 py-2';
 const toggleBox = 'mt-0.5 h-5 w-5 shrink-0 rounded border-border-strong text-brand ds-focus-ring disabled:opacity-60';
 
@@ -135,6 +147,7 @@ const tabs = computed(() => [
     { key: 'regional', label: t('settings.organization.regionalSettings') },
     { key: 'approvals', label: t('approvals.settings.tab') },
     { key: 'backorders', label: t('backorders.settings.tab') },
+    { key: 'scanning', label: t('scanStation.settings.tab') },
     ...(canViewUsers.value ? [{ key: 'users', label: t('settings.organization.userManagement') }] : []),
     { key: 'portal', label: t('portal.settings.tab') },
 ]);
@@ -400,13 +413,33 @@ const tabs = computed(() => [
                         </fieldset>
 
                         <!-- Stock transfers -->
-                        <label :class="toggleRow">
-                            <input v-model="approvalsForm.stock_transfers_enabled" type="checkbox" :class="toggleBox" :disabled="!canManage" />
-                            <span>
-                                <span class="block text-sm font-medium text-text-primary">{{ t('approvals.settings.stockTransfers') }}</span>
-                                <span class="block text-xs text-text-tertiary">{{ t('approvals.settings.stockTransfersHelp') }}</span>
-                            </span>
-                        </label>
+                        <fieldset class="space-y-2">
+                            <label :class="toggleRow">
+                                <input v-model="approvalsForm.stock_transfers_enabled" type="checkbox" :class="toggleBox" :disabled="!canManage" />
+                                <span>
+                                    <span class="block text-sm font-medium text-text-primary">{{ t('approvals.settings.stockTransfers') }}</span>
+                                    <span class="block text-xs text-text-tertiary">{{ t('approvals.settings.stockTransfersHelp') }}</span>
+                                </span>
+                            </label>
+                            <div v-if="approvalsForm.stock_transfers_enabled" class="space-y-2 ps-8" role="radiogroup" :aria-label="t('approvals.settings.stationMoves')" data-testid="stock-transfers-mode">
+                                <p class="text-xs font-medium text-text-secondary">{{ t('approvals.settings.stationMoves') }}</p>
+                                <label :class="toggleRow">
+                                    <input v-model="approvalsForm.stock_transfers_mode" type="radio" name="stock_transfers_mode" value="before" class="mt-0.5 h-5 w-5 shrink-0 border-border-strong text-brand ds-focus-ring disabled:opacity-60" :disabled="!canManage" />
+                                    <span>
+                                        <span class="block text-sm font-medium text-text-primary">{{ t('approvals.settings.transfersBefore') }}</span>
+                                        <span class="block text-xs text-text-tertiary">{{ t('approvals.settings.transfersBeforeHelp') }}</span>
+                                    </span>
+                                </label>
+                                <label :class="toggleRow">
+                                    <input v-model="approvalsForm.stock_transfers_mode" type="radio" name="stock_transfers_mode" value="review_after" class="mt-0.5 h-5 w-5 shrink-0 border-border-strong text-brand ds-focus-ring disabled:opacity-60" :disabled="!canManage" />
+                                    <span>
+                                        <span class="block text-sm font-medium text-text-primary">{{ t('approvals.settings.transfersReviewAfter') }}</span>
+                                        <span class="block text-xs text-text-tertiary">{{ t('approvals.settings.transfersReviewAfterHelp') }}</span>
+                                    </span>
+                                </label>
+                                <p v-if="approvalsForm.errors.stock_transfers_mode" :class="fieldError">{{ approvalsForm.errors.stock_transfers_mode }}</p>
+                            </div>
+                        </fieldset>
 
                         <!-- Sales orders -->
                         <label :class="toggleRow">
@@ -465,6 +498,33 @@ const tabs = computed(() => [
 
                         <div v-if="canManage" class="flex justify-end">
                             <Button type="submit" variant="default" :loading="backordersForm.processing" :disabled="backordersForm.processing">
+                                {{ t('common.saveChanges') }}
+                            </Button>
+                        </div>
+                    </div>
+                </form>
+            </Card>
+        </SectionPanel>
+
+        <!-- Scan station Tab -->
+        <SectionPanel tab="scanning" class="mt-6">
+            <Card :padded="false">
+                <form @submit.prevent="submitScanning">
+                    <div class="px-5 pt-5">
+                        <h3 class="text-sm font-semibold text-text-primary">{{ t('scanStation.settings.title') }}</h3>
+                        <p class="mt-1 text-sm text-text-secondary">{{ t('scanStation.settings.description') }}</p>
+                    </div>
+                    <div class="space-y-6 p-5">
+                        <label :class="toggleRow">
+                            <input v-model="scanningForm.verify_serial_substitution" type="checkbox" :class="toggleBox" :disabled="!canManage" data-testid="verify-serial-substitution" />
+                            <span>
+                                <span class="block text-sm font-medium text-text-primary">{{ t('scanStation.settings.verifySerialSubstitution') }}</span>
+                                <span class="block text-xs text-text-tertiary">{{ t('scanStation.settings.verifySerialSubstitutionHelp') }}</span>
+                            </span>
+                        </label>
+
+                        <div v-if="canManage" class="flex justify-end">
+                            <Button type="submit" variant="default" :loading="scanningForm.processing" :disabled="scanningForm.processing">
                                 {{ t('common.saveChanges') }}
                             </Button>
                         </div>

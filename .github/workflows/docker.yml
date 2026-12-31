@@ -1,9 +1,11 @@
 name: Docker image
 
 # Builds the production image on every PR (no push) so a broken Dockerfile is
-# caught before merge, and publishes it to GHCR on version tags.
+# caught before merge, and publishes it to GHCR on version tags once the
+# commit's tests have passed and the built image has passed the same checks.
 #
-#   v1.2.3 tag -> ghcr.io/inventoros/inventoros:1.2.3, :1.2, :1, :latest
+#   v1.2.3 tag -> ghcr.io/inventoros/inventoros:1.2.3, plus :1.2, :1 and
+#   :latest when v1.2.3 is the newest release of that line
 #
 # Docker Hub is an optional mirror: set the repository variable
 # DOCKERHUB_IMAGE (for example inventoros/inventoros) and the secrets
@@ -25,6 +27,32 @@ env:
   IMAGE: ghcr.io/inventoros/inventoros
 
 jobs:
+  # Nothing is published until the commit has passed the tests: waits for
+  # the check runs in .github/release-required-checks.txt (from tests.yml
+  # and e2e.yml) and fails if one fails, or after 30 minutes if one is
+  # missing or unfinished.
+  release-gate:
+    name: release gate
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      checks: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Wait for the required checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: bash .github/scripts/wait-for-checks.sh .github/release-required-checks.txt
+
   # Pull requests and manual runs: build, smoke test and run the installer
   # against the image. Nothing is pushed, so this job holds no write scope.
   image:
@@ -56,7 +84,7 @@ jobs:
             type=ref,event=pr
             type=sha,enable=${{ github.event_name == 'workflow_dispatch' }}
           flavor: |
-            latest=auto
+            latest=false
 
       - name: Build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -69,81 +97,57 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Record the image under test
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: bash .github/scripts/image-checks.sh record
+
+      # The same checks, in the same order, run in `publish` before a release
+      # image is pushed (.github/scripts/image-checks.sh).
+      - name: Start a slow-starting container
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: bash .github/scripts/image-checks.sh start-slow
+
       - name: Smoke test the image
         env:
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
-        run: |
-          set -eux
-          image="$(printf '%s\n' "$IMAGE_TAGS" | head -n1)"
-          docker run -d --name inventoros-smoke -p 8080:8080 \
-            -v inventoros-smoke-plugins:/app/plugins \
-            -v inventoros-smoke-plugin-assets:/app/public/plugin-assets \
-            -e APP_KEY="base64:$(openssl rand -base64 32)" \
-            -e DB_CONNECTION=sqlite -e DB_DATABASE=:memory: \
-            -e SESSION_DRIVER=file -e CACHE_STORE=file -e QUEUE_CONNECTION=sync \
-            "$image"
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8080/up >/dev/null; then break; fi
-            sleep 2
-          done
-          curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/up
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/install)" = "200"
-          docker exec inventoros-smoke whoami | grep -qx app
+        run: bash .github/scripts/image-checks.sh smoke
 
-          docker exec inventoros-smoke sh -c 'test -s /app/plugins/hello-world/dist/plugin.js && test -s /app/plugins/hello-world/dist/plugin.css && test -s /app/plugins/tax-billing/dist/plugin.js && test -s /app/plugins/tax-billing/dist/plugin.css'
-
-          # Browser fixtures contain known test credentials and never ship.
-          docker exec inventoros-smoke sh -c 'test -z "$(find /app/database/seeders -type f \( -name "E2E*Seeder.php" -o -name "ScreenshotSeeder.php" -o -name "ReadmeDemoSeeder.php" -o -name "DemoDataSeeder.php" \) -print)" && test -z "$(find /app -maxdepth 1 -type f -name "playwright*.config.*" -print)" && test -s /app/database/seeders/DatabaseSeeder.php && test -s /app/database/seeders/RoleSeeder.php'
-
-          # The unprivileged web process can install plugins, and a fresh
-          # worker/container sees the same files after the web container is gone.
-          docker exec inventoros-smoke sh -c 'printf plugin > /app/plugins/persistence-check.txt; printf asset > /app/public/plugin-assets/persistence-check.txt'
-          docker stop inventoros-smoke
-          docker rm inventoros-smoke
-          docker run --rm --entrypoint sh \
-            -v inventoros-smoke-plugins:/app/plugins \
-            -v inventoros-smoke-plugin-assets:/app/public/plugin-assets \
-            "$image" -c 'test "$(cat /app/plugins/persistence-check.txt)" = plugin && test "$(cat /app/public/plugin-assets/persistence-check.txt)" = asset && test "$(whoami)" = app'
+      - name: An unreachable database stops the container with a reason
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: bash .github/scripts/image-checks.sh db-unreachable
 
       - name: Installer end to end
         env:
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
-        run: |
-          set -eux
-          version="$(tr -d '\r\n' < VERSION)"
-          # The installer pins ghcr.io/inventoros/inventoros:$version; point
-          # that tag at the image just built, and use this checkout's Compose
-          # files rather than the release's.
-          docker tag "$(printf '%s\n' "$IMAGE_TAGS" | head -n1)" "${IMAGE}:${version}"
-          sudo INVENTOROS_SOURCE_DIR="$PWD" INVENTOROS_SKIP_PULL=true bash scripts/install.sh --version "$version" --dir /tmp/inventoros --port 8090 --yes
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/install)" = "200"
-          sudo grep -q '^APP_KEY=base64:' /tmp/inventoros/.env
-          test "$(sudo stat -c %a /tmp/inventoros/.env)" = "600"
-          key="$(sudo grep '^APP_KEY=' /tmp/inventoros/.env)"
-          # A re-run keeps the secrets and the running stack.
-          sudo INVENTOROS_SOURCE_DIR="$PWD" INVENTOROS_SKIP_PULL=true bash scripts/install.sh --version "$version" --dir /tmp/inventoros --yes
-          test "$(sudo grep '^APP_KEY=' /tmp/inventoros/.env)" = "$key"
-          sudo grep -qx 'APP_PORT=8090' /tmp/inventoros/.env
-          # Moving back to an older release is refused.
-          if sudo INVENTOROS_SOURCE_DIR="$PWD" INVENTOROS_SKIP_PULL=true bash scripts/install.sh --version 1.0.0 --dir /tmp/inventoros --yes; then exit 1; fi
+        run: bash .github/scripts/image-checks.sh installer
 
-      - name: Installer logs
+      - name: The slow-starting container ends healthy
+        run: bash .github/scripts/image-checks.sh check-slow
+
+      - name: Every tag still names the tested image
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: bash .github/scripts/image-checks.sh verify-tags
+
+      - name: Installer and container logs
         if: failure()
-        run: |
-          sudo cat /tmp/inventoros/install.log || true
-          (cd /tmp/inventoros && sudo docker compose logs --no-color --tail 100) || true
+        run: bash .github/scripts/image-checks.sh logs
 
-      - name: Container logs
-        if: failure()
-        run: docker logs inventoros-smoke || true
-
-  # Version tags: build and publish. The only job granted packages: write.
+  # Version tags: build and publish. The only job granted packages: write,
+  # and the only one that can sign: id-token and attestations are for the
+  # provenance of the pushed image.
   publish:
+    needs: release-gate
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout code
@@ -168,6 +172,24 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      # :latest, :X and :X.Y move only when this tag is the newest vX.Y.Z
+      # release overall, of its major and of its minor, so a patch on an
+      # older line or a pre-release leaves them where they are.
+      - name: Is this the newest release
+        id: latest
+        run: |
+          set -euo pipefail
+          tags="$(git ls-remote --tags --refs origin 'v*')"
+          latest="$(printf '%s\n' "$tags" | bash .github/scripts/is-newest-release.sh "$GITHUB_REF_NAME")"
+          major="$(printf '%s\n' "$tags" | bash .github/scripts/is-newest-release.sh "$GITHUB_REF_NAME" major)"
+          minor="$(printf '%s\n' "$tags" | bash .github/scripts/is-newest-release.sh "$GITHUB_REF_NAME" minor)"
+          echo "$GITHUB_REF_NAME newest release: $latest, of its major: $major, of its minor: $minor"
+          {
+            echo "latest=$latest"
+            echo "major=$major"
+            echo "minor=$minor"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Image metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -177,19 +199,134 @@ jobs:
             ${{ vars.DOCKERHUB_IMAGE }}
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.latest.outputs.minor == 'true' }}
+            type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') && steps.latest.outputs.major == 'true' }}
             type=ref,event=pr
             type=sha,enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest,enable=${{ steps.latest.outputs.latest == 'true' }}
           flavor: |
-            latest=auto
+            latest=false
 
-      - name: Build and push
+      # Build into the local Docker engine first and run the same checks as
+      # a pull request; only an image that passes them is pushed.
+      - name: Build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          push: true
+          push: false
+          load: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Record the image under test
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: bash .github/scripts/image-checks.sh record
+
+      # The same checks, in the same order, as the `image` job
+      # (.github/scripts/image-checks.sh).
+      - name: Start a slow-starting container
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: bash .github/scripts/image-checks.sh start-slow
+
+      - name: Smoke test the image
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: bash .github/scripts/image-checks.sh smoke
+
+      - name: An unreachable database stops the container with a reason
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: bash .github/scripts/image-checks.sh db-unreachable
+
+      - name: Installer end to end
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: bash .github/scripts/image-checks.sh installer
+
+      - name: The slow-starting container ends healthy
+        run: bash .github/scripts/image-checks.sh check-slow
+
+      - name: Every tag still names the tested image
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: bash .github/scripts/image-checks.sh verify-tags
+
+      - name: Installer and container logs
+        if: failure()
+        run: bash .github/scripts/image-checks.sh logs
+
+      # Push the image that was checked, not a new build: the tags were
+      # verified above to name the recorded image, and docker push sends
+      # exactly what the local engine holds under each tag. The digest each
+      # registry reports is what the attestations below are made for.
+      - name: Push the tested image
+        id: push
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          tested="$(cat "$RUNNER_TEMP/tested-image-id")"
+          digest=""
+          hub_digest=""
+          hub_name=""
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            test "$(docker image inspect --format '{{.Id}}' "$tag")" = "$tested"
+            docker push "$tag" | tee "$RUNNER_TEMP/push.log"
+            pushed="$(sed -n 's/^.*: digest: \(sha256:[0-9a-f]\{64\}\) size: [0-9]*.*$/\1/p' "$RUNNER_TEMP/push.log")"
+            if [ -z "$pushed" ]; then
+              echo "::error::docker push reported no digest for $tag."
+              exit 1
+            fi
+            case "$tag" in
+              "$IMAGE":*)
+                previous="$digest"
+                digest="$pushed"
+                ;;
+              *)
+                previous="$hub_digest"
+                hub_digest="$pushed"
+                hub_name="${tag%:*}"
+                hub_name="${hub_name#docker.io/}"
+                hub_name="docker.io/${hub_name#index.docker.io/}"
+                ;;
+            esac
+            # One image, one digest per registry: a second one would be
+            # left without an attestation.
+            if [ -n "$previous" ] && [ "$previous" != "$pushed" ]; then
+              echo "::error::$tag was pushed as $pushed, another tag as $previous."
+              exit 1
+            fi
+          done <<< "$IMAGE_TAGS"
+          test -n "$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          if [ -n "$hub_digest" ]; then
+            {
+              echo "hub_name=$hub_name"
+              echo "hub_digest=$hub_digest"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      # Build provenance for the digest just pushed, stored with the
+      # repository and next to the image (`gh attestation verify`). No
+      # storage record: that would need artifact-metadata: write.
+      - name: Attest the GHCR image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest the Docker Hub mirror
+        if: steps.push.outputs.hub_digest != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.hub_name }}
+          subject-digest: ${{ steps.push.outputs.hub_digest }}
+          push-to-registry: true
+          create-storage-record: false

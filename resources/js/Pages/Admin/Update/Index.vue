@@ -6,7 +6,7 @@ import Card from '@/Components/ui/Card.vue';
 import Button from '@/Components/ui/Button.vue';
 import Badge from '@/Components/ui/Badge.vue';
 import { Head, Link, router } from '@inertiajs/vue3';
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import axios from 'axios';
 import {
     CircleCheck,
@@ -20,6 +20,7 @@ import {
 
 import { useI18n } from 'vue-i18n';
 import { displayDateTime } from '@/lib/dates';
+import { canWithdrawRequest, followHandOff, followRun } from '@/lib/updateStatusPoller';
 const props = defineProps({
     currentVersion: String,
     latestRelease: Object,
@@ -27,6 +28,10 @@ const props = defineProps({
     backups: Array,
     githubRepo: String,
     interruptedUpdate: { type: Object, default: null },
+    waitingUpdate: { type: Object, default: null },
+    // The PHP version the scheduler (cron) last ran with, and this web PHP.
+    schedulerPhpVersion: { type: String, default: null },
+    webPhpVersion: { type: String, default: null },
 });
 
 
@@ -44,15 +49,67 @@ const isRecovering = ref(false);
 // Shown before the long request starts, so it stays on screen if that
 // request is cut off.
 const bypassUrl = ref(null);
+// The server's clock just before the run starts: a result recorded from
+// then on belongs to this run.
+const serverTime = ref(null);
 
 const prepareMaintenanceAccess = async () => {
     const response = await axios.post(route('admin.update.prepare'));
     bypassUrl.value = response.data.bypass_url;
+    serverTime.value = response.data.server_time;
 };
 
 // No response at all: a proxy or the browser gave up, but the server may
 // still be working.
 const connectionLost = (error) => !error.response;
+
+// Send the long POST and follow the run through the status endpoint, so a
+// request cut off by a proxy still ends with the real outcome. Resolves to
+// the POST's answer or the result the status recorded; null when there was
+// none after 30 minutes (the connection was lost).
+const pollOptions = (showProgress) => ({
+    getStatus: () => axios.get(route('admin.update.status'), { timeout: 15000 }),
+    // Sets the maintenance bypass cookie, so later polls get through.
+    openBypass: () => axios.get(bypassUrl.value),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    now: () => Date.now(),
+    serverTime: serverTime.value,
+    onProgress: (lines) => {
+        if (showProgress) {
+            updateProgress.value = lines.map((line) => line.message);
+        }
+    },
+});
+
+const outcomeResult = ({ outcome, result }) => {
+    if (outcome === 'timeout') {
+        return null;
+    }
+    if (outcome === 'status') {
+        return { success: result.success, message: result.message, new_version: result.success ? result.to_version : null };
+    }
+
+    return result;
+};
+
+const followOperation = async (send, { showProgress = false } = {}) => outcomeResult(
+    await followRun({ send, ...pollOptions(showProgress) }),
+);
+
+// The update was handed to the scheduler (see followHandOff()). Resolves
+// like followOperation(), or to 'withdrawn' when it was not picked up.
+const followScheduledUpdate = async () => {
+    const outcome = await followHandOff({
+        ...pollOptions(true),
+        withdraw: async () => (await axios.post(route('admin.update.withdraw'))).data,
+    });
+
+    return outcome.outcome === 'withdrawn' ? 'withdrawn' : outcomeResult(outcome);
+};
+
+// Shown while the update waits for the scheduler, or once it runs in this
+// request because the scheduler did not pick it up.
+const updateNotice = ref(null);
 
 const formatBytes = (bytes) => {
     if (bytes === 0) return '0 B';
@@ -89,16 +146,33 @@ const performUpdate = async () => {
     isUpdating.value = true;
     updateProgress.value = [];
     updateResult.value = null;
+    updateNotice.value = null;
+
+    const perform = (data) => followOperation(() => axios.post(route('admin.update.perform'), data, {
+        timeout: 600000, // 10 minutes
+    }), { showProgress: true });
 
     try {
         await prepareMaintenanceAccess();
-        const response = await axios.post(route('admin.update.perform'), {}, {
-            timeout: 600000, // 10 minutes
-        });
+        let result = await perform({});
 
-        updateResult.value = response.data;
+        // Handed to the scheduler: follow it there. If it was not picked up,
+        // run it here once (with a new bypass link, the old one went with
+        // the request).
+        if (result?.handed_off) {
+            updateNotice.value = t('admin.update.handedOff');
+            result = await followScheduledUpdate();
 
-        if (response.data.success) {
+            if (result === 'withdrawn') {
+                updateNotice.value = t('admin.update.runningInRequest');
+                await prepareMaintenanceAccess();
+                result = await perform({ in_request: true });
+            }
+        }
+
+        updateResult.value = result ?? { success: false, message: t('admin.update.connectionLost') };
+
+        if (updateResult.value.success) {
             setTimeout(() => {
                 window.location.reload();
             }, 3000);
@@ -147,19 +221,21 @@ const restoreBackup = async (backupFile) => {
 
     try {
         await prepareMaintenanceAccess();
-        const response = await axios.post(route('admin.update.restore'), {
+        const result = await followOperation(() => axios.post(route('admin.update.restore'), {
             backup_file: backupFile,
         }, {
             timeout: 600000, // 10 minutes
-        });
+        }));
 
-        if (response.data.success) {
+        if (result === null) {
+            alert(t('admin.update.connectionLost'));
+        } else if (result.success) {
             alert(t('admin.update.restoreCompleted'));
             setTimeout(() => {
                 window.location.reload();
             }, 2000);
         } else {
-            alert(response.data.message || t('admin.update.restoreFailed'));
+            alert(result.message || t('admin.update.restoreFailed'));
         }
     } catch (error) {
         console.error('Restore failed:', error);
@@ -205,15 +281,17 @@ const recoverInterrupted = async () => {
 
     try {
         await prepareMaintenanceAccess();
-        const response = await axios.post(route('admin.update.recover'), {}, {
+        const result = await followOperation(() => axios.post(route('admin.update.recover'), {}, {
             timeout: 600000, // 10 minutes
-        });
+        }));
 
-        if (response.data.success) {
+        if (result === null) {
+            alert(t('admin.update.connectionLost'));
+        } else if (result.success) {
             alert(t('admin.update.recoverCompleted'));
             window.location.reload();
         } else {
-            alert(response.data.message || t('admin.update.recoverFailed'));
+            alert(result.message || t('admin.update.recoverFailed'));
         }
     } catch (error) {
         console.error('Recovery failed:', error);
@@ -243,6 +321,38 @@ const discardInterrupted = async () => {
         alert(error.response?.data?.message || t('admin.update.discardFailed'));
     } finally {
         isDiscarding.value = false;
+    }
+};
+
+// An update handed to the scheduler that it has not started. Withdraw is
+// offered once it has waited the pickup window.
+const loadedAt = Date.now();
+const clock = ref(loadedAt);
+let clockTimer = null;
+onMounted(() => {
+    clockTimer = setInterval(() => {
+        clock.value = Date.now();
+    }, 5000);
+});
+onBeforeUnmount(() => clearInterval(clockTimer));
+const canWithdraw = computed(() => canWithdrawRequest(props.waitingUpdate, clock.value - loadedAt));
+const isWithdrawing = ref(false);
+
+const withdrawWaiting = async () => {
+    isWithdrawing.value = true;
+
+    try {
+        const response = await axios.post(route('admin.update.withdraw'));
+
+        if (!response.data.withdrawn) {
+            alert(response.data.message || t('admin.update.withdrawFailed'));
+        }
+        router.reload();
+    } catch (error) {
+        console.error('Withdrawing the update failed:', error);
+        alert(error.response?.data?.message || t('admin.update.withdrawFailed'));
+    } finally {
+        isWithdrawing.value = false;
     }
 };
 
@@ -285,6 +395,13 @@ const deleteBackup = async (backupFile) => {
         alert(t('admin.update.deleteBackupFailed'));
     }
 };
+
+// major.minor: a cron PHP of another minor version may lack extensions or
+// fall outside the release's supported range.
+const minorVersion = (version) => (version ?? '').split('.').slice(0, 2).join('.');
+const phpMismatch = computed(() => !!props.schedulerPhpVersion
+    && !!props.webPhpVersion
+    && minorVersion(props.schedulerPhpVersion) !== minorVersion(props.webPhpVersion));
 
 const thClass = 'px-4 py-2.5 text-start text-xs font-medium tracking-tight text-text-secondary';
 </script>
@@ -366,6 +483,31 @@ const thClass = 'px-4 py-2.5 text-start text-xs font-medium tracking-tight text-
                         >
                             <RotateCcw :size="14" />
                             {{ isRecovering ? t('admin.update.recovering') : t('admin.update.recover') }}
+                        </Button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Update waiting for the scheduler -->
+            <div
+                v-if="waitingUpdate && !isUpdating"
+                class="rounded-lg border border-border-subtle bg-surface-raised p-4"
+            >
+                <div class="flex items-start gap-3">
+                    <Info :size="18" class="mt-0.5 shrink-0 text-brand" />
+                    <div class="min-w-0 flex-1 space-y-2 text-sm">
+                        <p class="font-semibold text-text-primary">{{ t('admin.update.waitingTitle') }}</p>
+                        <p class="text-text-secondary">
+                            {{ t('admin.update.waitingBody', { name: waitingUpdate.requested_by ?? '-', minutes: Math.ceil(waitingUpdate.pickup_seconds / 60) }) }}
+                        </p>
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            :loading="isWithdrawing"
+                            :disabled="isWithdrawing || !canWithdraw"
+                            @click="withdrawWaiting"
+                        >
+                            {{ isWithdrawing ? t('admin.update.withdrawing') : t('admin.update.withdraw') }}
                         </Button>
                     </div>
                 </div>
@@ -472,6 +614,8 @@ const thClass = 'px-4 py-2.5 text-start text-xs font-medium tracking-tight text-
                     <h3 class="text-sm font-semibold text-text-primary">{{ t('admin.update.updateProgress') }}</h3>
                 </div>
                 <div class="p-5">
+                    <p v-if="updateNotice" class="mb-3 text-sm text-text-secondary">{{ updateNotice }}</p>
+
                     <div v-if="isUpdating" class="space-y-3">
                         <div class="flex items-center gap-3">
                             <span class="h-4 w-4 animate-spin rounded-full border-2 border-brand border-e-transparent"></span>
@@ -482,7 +626,14 @@ const thClass = 'px-4 py-2.5 text-start text-xs font-medium tracking-tight text-
                         </div>
                     </div>
 
-                    <div v-if="updateResult" :class="isUpdating ? 'mt-4' : ''">
+                    <ol
+                        v-if="updateProgress.length > 0"
+                        class="mt-4 max-h-60 space-y-1 overflow-y-auto rounded-lg border border-border-subtle bg-surface-canvas p-3 font-mono text-xs text-text-secondary"
+                    >
+                        <li v-for="(line, index) in updateProgress" :key="index">{{ line }}</li>
+                    </ol>
+
+                    <div v-if="updateResult" :class="isUpdating || updateProgress.length > 0 ? 'mt-4' : ''">
                         <div
                             v-if="updateResult.success"
                             class="rounded-lg border border-status-success/20 bg-status-success-soft p-4"
@@ -609,7 +760,23 @@ const thClass = 'px-4 py-2.5 text-start text-xs font-medium tracking-tight text-
                             <Info :size="16" class="mt-0.5 shrink-0 text-brand" />
                             <span>{{ t('admin.update.autoMigrations') }}</span>
                         </li>
+                        <li class="flex items-start gap-2.5">
+                            <Info :size="16" class="mt-0.5 shrink-0 text-brand" />
+                            <span>
+                                {{ t('admin.update.webPhp', { version: webPhpVersion }) }}<br>
+                                {{ schedulerPhpVersion
+                                    ? t('admin.update.schedulerPhp', { version: schedulerPhpVersion })
+                                    : t('admin.update.schedulerPhpUnknown') }}
+                            </span>
+                        </li>
                     </ul>
+                    <div
+                        v-if="phpMismatch"
+                        class="mt-4 flex items-start gap-2.5 rounded-lg border border-status-warning/30 bg-status-warning-soft p-3 text-sm text-text-secondary"
+                    >
+                        <TriangleAlert :size="16" class="mt-0.5 shrink-0 text-status-warning" />
+                        <span>{{ t('admin.update.phpMismatch', { scheduler: schedulerPhpVersion, web: webPhpVersion }) }} {{ t('admin.update.phpMismatchUpdates') }}</span>
+                    </div>
                 </div>
             </Card>
         </div>

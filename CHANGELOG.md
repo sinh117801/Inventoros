@@ -6,6 +6,126 @@ Full release notes, with the pull request behind each change, are on [GitHub Rel
 
 ## [Unreleased]
 
+## [3.3.2] - 2026-12-30
+
+Large exports that stay within memory, signed provenance on Docker images, and a stable line order. No migrations.
+
+### Changed
+
+- **Product, order, order-line and user exports are written row by row**, both direct downloads and queued exports, so memory stays flat: a 50,000-line export fits in a 192 MB PHP memory limit (it ran out of memory before). Headings, cell types, values and formula escaping are unchanged; whole numbers are stored as `10` rather than `10.0`, the same value. Uses the new dependency openspout/openspout (MIT). Imports, report exports and the activity log export are unchanged, and `EXCEL_CACHE_DRIVER` now only affects those.
+- **Lines of orders, purchase orders and shipments are always listed by id** on GraphQL, REST, MCP, the order page and packing slips. Before, the database could return them in any order. An order's shipments are still listed newest first.
+
+### Added
+
+- **Docker images carry a signed build provenance attestation again**, for the exact image that was tested and pushed, on GHCR and the Docker Hub mirror. Verify with `gh attestation verify oci://ghcr.io/inventoros/inventoros:3.3.2 --owner Inventoros`.
+
+## [3.3.1] - 2026-12-30
+
+A PostgreSQL fix and dependency updates. No migrations.
+
+### Fixed
+
+- **PostgreSQL: permanently deleting an organization.** The security log entry for the deletion was refused by the database and cancelled the rest of the transaction. The entry is now written separately, so the rest of the work is kept.
+
+### Changed
+
+- Dependencies updated within their current versions, including Laravel 13.50, Symfony 8.2.3, Guzzle 8.9, PhpSpreadsheet 5.14 and vue-i18n 11.7. `composer audit` and `npm audit` report nothing.
+
+## [3.3.0] - 2026-12-30
+
+Updates that survive a cut-off request, a failed jobs page, review-after approval for scan station moves, and a release pipeline that waits for green tests. Two migrations. Read [UPGRADE.md](UPGRADE.md) before updating: updates can now run from the scheduler and wait for running background jobs.
+
+### Added
+
+- **Updates follow through a cut-off request.** The Updates page polls a new status endpoint while an update, restore or recovery runs, so a proxy timeout or closed connection no longer ends in "connection lost". It gets through maintenance mode with the bypass link.
+- **Updates run from the scheduler** when it ran in the last 3 minutes with the same PHP major.minor version and OS user as the web server. The page hands the update over and follows it; a request not picked up within 3 minutes runs in the browser request instead, and a waiting request can be withdrawn (it is withdrawn automatically after 5 minutes). Turn it off with `INVENTOROS_UPDATE_VIA_SCHEDULER=false`. The Updates page shows the scheduler's PHP version next to the web server's.
+- **Updates and restores wait for running background jobs** on database queues for up to `INVENTOROS_UPDATE_DRAIN_SECONDS` (default 120) and otherwise refuse with nothing changed. Redis and SQS queues only get a warning.
+- **Failed jobs page** under Settings for installation administrators: see, retry (50 at a time) and delete failed background jobs without a shell. Job contents never reach the browser. Failed imports cannot be retried, since the upload is deleted when an import fails.
+- **Review-after approval for scan station moves.** With stock transfer approval on, **Settings > Organization > Approvals** can be set to "Review after the move (scan station moves only)": station moves are booked at once and raised for review. Acknowledging accepts the move; rejecting reverses it with a second transfer, refused if the stock has moved on or the move was already undone at the station. Everything else keeps "approve before". REST, GraphQL, MCP and hook payloads gain `kind` (`approval` or `review`) and `reversal_transfer`.
+- `app:update --run-requested` runs an update the page handed to the scheduler.
+
+### Changed
+
+- **Exports and order imports fail after one try** instead of being retried, with a clear "ran out of memory or was stopped" error for an export whose worker died. The spreadsheet cell cache stays in memory by default; `EXCEL_CACHE_DRIVER=batch` moves it to files (one per cell above the batch limit, so mind inode quotas).
+- **`app:update` exit code 2** also covers jobs still running, an update waiting for the scheduler, and a handed-off update whose bypass secret is missing.
+- **Documented database minimums** are MySQL 8.4, MariaDB 10.11 and PostgreSQL 15. Nothing refuses older servers yet.
+- **PHP 8.5 is the newest supported version**; the installer refuses 8.6 until CI tests it.
+- **Release pipeline:** a release is published only after the required checks pass on its commit; the Docker image pushed is the one that was smoke-tested; `latest`, `3` and `3.3` move only for the newest release of their line; the base image is pinned by digest. Images no longer carry a provenance attestation.
+- CI tests MySQL 8.4, MariaDB 11.4, PostgreSQL 15 and 17, PHP 8.5, static analysis, workflow linting and upgrading from the previous release.
+
+### Fixed
+
+- A test of scheduled task failures could fail when the first run crossed a second.
+
+## [3.2.7] - 2026-12-30
+
+Reliability of updates, the scheduler, Docker and the installers, plus small fixes. One migration (an index for scan history pruning). Read [UPGRADE.md](UPGRADE.md) before updating: `app:update` exit codes, the Docker image pin and SQLite defaults change.
+
+### Changed
+
+- **`php artisan app:update` exit codes:** 0 when it did what was asked or had nothing to do, 1 when it failed (now including GitHub being unreachable, which used to exit 0), 2 when it refused to start (another update or restore running, an unfinished one to recover, not enough disk space, or the site already running again on Recover). `--restore --no-interaction` needs `--force`.
+- **Only the three newest pre-update backups are kept** after an update succeeds (`INVENTOROS_UPDATE_KEEP_PRE_UPDATE_BACKUPS`, at least two). Pre-update backups leave out `storage/logs` and `storage/app/private/exports`. Backups you take yourself, the newest backup and the one an unfinished update needs are never deleted.
+- **The Docker production file pins the release it came with** instead of `latest`, and `install.sh` refuses to cross a major version unless you pass `--allow-major` (also with an explicit `--version`).
+- **SQLite uses WAL** with a 5 second busy timeout and immediate transactions. On a network file system (NFS, SMB) set `DB_SQLITE_JOURNAL_MODE=delete`.
+- **`/up` checks the database** and answers 500 while it is unreachable.
+- **Report date filters use the organization's day**; order dates are calendar days.
+- Scan history retention is configurable with `SCAN_HISTORY_DAYS` (default 180) and pruned through an index. Failed jobs older than 30 days and expired database cache rows are pruned nightly.
+- Release lookups are cached and time out sooner.
+
+### Fixed
+
+- An update or restore killed before it recorded anything no longer blocks updates for three hours; its lock is released once no update is running.
+- Temp file cleanup respects the update run lock, and the app starts in a fresh process after an update.
+- The updater checks that `VERSION` is writable before it changes anything.
+- A backup started from the Updates page keeps running past PHP's request time limit (up to 10 minutes) and when the browser is closed; a database dump it leaves behind is removed after a day.
+- Scheduled tasks get overlap windows that fit how long they run, and a task that keeps failing shows a warning to admins on the dashboard.
+- Docker gives migrations 10 minutes before health checks count, and the container stops with a clear error when the database never comes up.
+- The web installer writes `.env` atomically and marks the install finished last.
+- Negative bin quantities are set to 0 when the column becomes unsigned, and each one is logged with its product, location and old quantity so it can be recounted.
+- Approve and reject are hidden on cancelled transfers.
+- Changing a purchase order line's variant resets its destination.
+- Rounding in the work order start check.
+
+## [3.2.6] - 2026-12-30
+
+Scan station and approval follow-ups. One migration (an index and a stored setting). Read [UPGRADE.md](UPGRADE.md) before updating.
+
+### Added
+
+- **Record free serials scanned at Verify.** When a packer scans a free unit of the right product that the order does not hold, **Record scanned serials** on Done writes it to the order line in place of an assigned serial that was not scanned. A serial scanned in the session is never released, and recording is refused on short lines, lines with a unit verified without its serial, shipments a station pick created, and lines partly shipped outside the station. Controlled by **Settings > Organization > Scan station** (`verify_serial_substitution`): on for new organizations, off for organizations that existed before 3.2.6. Needs `edit_products` and access to the product's warehouses.
+- **Record the serial of an Unreadable unit later.** From **History**, **Record serial** on a unit verified without its serial confirms it or records it by the same rules. The activity log gets a `serial_unreadable_resolved` entry linked to the original one.
+- **Variant stock at the scan station.** Move, adjust and blind-receive variants per location, under the same warehouse limits as transfers and adjustments in the app.
+
+### Fixed
+
+- Scan history pruning keeps a pick while its shipment has not left, so a shipped status corrected later still lets the station swap units.
+- Approvals record whether approving booked the stock transfer, for every approval type.
+- The station and its code lookup share one warehouse-access rule.
+- Scanning a product sold by variant at the station is refused with a clear message instead of failing without a record.
+- Scan sessions are indexed by shipment.
+
+## [3.2.5] - 2026-12-30
+
+A security hardening release that closes the remaining items from the December security review. One migration (a column and index on API tokens). Read [UPGRADE.md](UPGRADE.md) before updating.
+
+### Security
+
+- **Sign-in counting.** Web, API and two-factor attempts are counted before the password or code is checked, so parallel guesses can no longer slip past the limit.
+- **Customer portal sign-in limit.** After 20 wrong passwords for one contact within an hour, portal sign-in for that contact pauses, except in a browser that has signed in to that contact before. Staff can clear the limit from the customer's page, and operators with `php artisan inventoros:unlock-sign-in <email> --portal --organization=<slug>`. Lockouts are logged as `portal.lockout`.
+- **Step-up password guessing.** Running out of attempts at a password check records `auth.password_check_locked`, emails the account holder and alerts administrators who turned on user activity alerts, at most once every 15 minutes.
+- **Minted API tokens.** A token created with `POST /api/v1/tokens` is revoked together with the token that minted it, at any depth. New tokens in **Settings > API tokens** default to 90 days; "Never" is still available.
+- **Security trail.** Every security event is also written to the application log at `warning` level, with the actor's id, email and name, and the OS user and hostname for console runs, so a database restore cannot erase it. Clearing lockouts from the console is recorded (`auth.sign_in_unlocked`, `portal.sign_in_unlocked`, `two_factor.unlocked`).
+- **Return notes.** Returns have a separate internal notes field for staff, which the customer portal never shows.
+
+### Fixed
+
+- Scheduled reports are sent through the organization's own mailer.
+- Changing your own email keeps the browser's known-device mark, so you are not asked to verify the same browser again.
+- When the organization's SMTP host resolves to several checked addresses, sending falls back to the next one (up to three, 10 seconds each) instead of failing on the first.
+- The dark-mode checkbox tick now meets contrast guidelines (5.2:1).
+- Deleting your own account on PostgreSQL no longer leaves the deletion unlogged and the rest of the request failing; the activity log records it without an actor.
+- `inventoros:unlock-sign-in` refuses an `--organization` number that is both an id and another organization's slug, and says which value to pass.
+
 ## [3.2.4] - 2026-12-30
 
 A security release from an internal review of who can see what. No migrations, permissions or settings. Several pages, API responses and documents now send less data to users without the matching permission, and warehouse limits now cover orders. Read [UPGRADE.md](UPGRADE.md) before updating.

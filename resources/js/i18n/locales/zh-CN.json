@@ -447,6 +447,7 @@
       "schedulerStale": "调度器上次运行于 {date}。邮件、Webhook、补货提醒和定时报表正在等待。",
       "queueBacklog": "在队列中等待超过 15 分钟的任务：{count}。邮件和 Webhook 没有发出。",
       "failedJobs": "过去 24 小时内失败的后台任务：{count}。",
+      "scheduledTaskFailing": "计划任务 {task} 持续失败，最近一次失败在 {date}。错误详情见应用日志。",
       "help": "请检查 cron 任务是否每分钟运行 php artisan schedule:run。详情请参阅 cPanel 指南。"
     },
     "description": "库存、订单和补货优先级概览。",
@@ -1762,7 +1763,7 @@
       "systemNotifications": "系统通知",
       "systemNotificationsDesc": "接收系统更新和维护通知",
       "userActivityAlerts": "用户活动提醒",
-      "userActivityAlertsDesc": "当添加用户、用户被设为管理员，或某账户在 15 分钟内登录失败 5 次或以上时，向我发送邮件",
+      "userActivityAlertsDesc": "当添加用户、用户被设为管理员，或某账户在 15 分钟内登录失败 5 次或以上、或登录状态下输错密码 5 次时，向我发送邮件",
       "savePreferences": "保存偏好设置",
       "userPreferences": "用户偏好",
       "theme": "主题",
@@ -1840,9 +1841,13 @@
       "never": "从未",
       "revoke": "撤销",
       "revokeConfirm": "要撤销令牌“{name}”吗？所有使用它的程序将立即停止工作。",
+      "revokeMinted": "由它创建的 {count} 个令牌也将被撤销。 | 由它创建的 {count} 个令牌也将被撤销。",
+      "mintedFrom": "由“{name}”创建",
       "empty": "您还没有 API 令牌。",
       "newTokenTitle": "您的新 API 令牌",
       "newTokenHint": "请立即复制。出于安全考虑，令牌仅显示一次，之后无法再次获取。",
+      "newTokenExpires": "将于 {date} 到期。",
+      "newTokenNeverExpires": "永不过期。",
       "copy": "复制",
       "copied": "已复制",
       "abilitiesCount": "{count} 项权限 | {count} 项权限",
@@ -2157,6 +2162,10 @@
         "plugin_deactivated": "已停用插件",
         "plugin_deleted": "已删除插件",
         "auth_password_check_failed": "确认身份时密码错误",
+        "auth_password_check_locked": "因密码错误，身份确认已锁定",
+        "auth_sign_in_unlocked": "已清除登录限制",
+        "two_factor_unlocked": "已解除两步验证锁定",
+        "portal_sign_in_unlocked": "已清除客户门户登录限制",
         "user_password_changed": "已更改密码",
         "user_email_changed": "已更改登录邮箱",
         "update_started": "已开始更新",
@@ -2171,8 +2180,11 @@
         "webhook_deleted": "已删除 Webhook",
         "settings_shipping_changed": "已更改配送设置",
         "settings_exchange_rates_changed": "已更改汇率设置",
+        "queue_failed_job_retried": "已重试失败的任务",
+        "queue_failed_job_deleted": "已删除失败的任务",
         "serial_unreadable": "已在无序列号的情况下核验（无法读取）",
-        "serial_unreadable_undone": "已撤销无序列号的核验"
+        "serial_unreadable_undone": "已撤销无序列号的核验",
+        "serial_unreadable_resolved": "已为无序列号核验的单元记录序列号"
       },
       "subjects": {
         "Customer": "客户",
@@ -2241,7 +2253,11 @@
         "roles_added": "已添加的角色",
         "roles_removed": "已移除的角色",
         "warehouses_added": "已添加的仓库",
-        "warehouses_removed": "已移除的仓库"
+        "warehouses_removed": "已移除的仓库",
+        "actor_email": "操作人邮箱",
+        "actor_name": "操作人姓名",
+        "os_user": "操作系统用户",
+        "host": "主机"
       }
     },
     "update": {
@@ -2312,7 +2328,19 @@
       "confirmRecoverUpdate": "现在修复吗？这会恢复更新前创建的备份（文件和数据库）。自 {started} 以来输入的所有内容都将丢失。",
       "confirmRecoverRestore": "现在修复吗？这会再次恢复 {file}（文件和数据库）。",
       "confirmRecoverUp": "现在修复吗？尚未更改任何文件，或操作已经完成，因此只会让站点退出维护模式。",
-      "confirmDeleteRecordedBackup": "{file} 是未完成的更新或恢复进行修复所需的备份。没有它，“修复”无法恢复站点。仍要删除吗？"
+      "confirmDeleteRecordedBackup": "{file} 是未完成的更新或恢复进行修复所需的备份。没有它，“修复”无法恢复站点。仍要删除吗？",
+      "schedulerPhp": "调度器 PHP：{version}",
+      "schedulerPhpUnknown": "调度器 PHP：尚不清楚（调度器尚未运行）",
+      "webPhp": "Web 服务器 PHP：{version}",
+      "phpMismatch": "调度器使用 PHP {scheduler}，Web 服务器使用 PHP {web}。请让 cron 条目使用相同的 PHP 版本：调度器用它运行定时任务。",
+      "handedOff": "调度器会在一分钟内开始更新。此页面会跟踪进度，您也可以关闭它。",
+      "runningInRequest": "调度器在 3 分钟内没有开始更新，因此现在在此请求中运行。",
+      "phpMismatchUpdates": "在两者一致之前，更新会在浏览器请求中运行，而不是由调度器运行。",
+      "waitingTitle": "有一个更新正在等待调度器",
+      "waitingBody": "{name} 已将更新交给调度器，通常会在一分钟内开始。如果 {minutes} 分钟后仍未开始，请撤回并重新安装更新。",
+      "withdraw": "撤回",
+      "withdrawing": "正在撤回...",
+      "withdrawFailed": "无法撤回该更新。"
     },
     "createRole": "创建角色",
     "createUser": "创建用户",
@@ -2759,6 +2787,7 @@
       "databaseInstalled": "数据库已安装。",
       "unfinishedInstall": "数据库中已有表，可能来自一次未完成的安装，在其上安装失败：{error}",
       "adminCreated": "管理员账户已创建。",
+      "envNotWritten": "管理员账户已创建，但无法更新 .env 文件：{error}。请在 .env 中将 SESSION_DRIVER、CACHE_STORE 和 QUEUE_CONNECTION 设为 database，将 APP_ENV 设为 production，APP_DEBUG 设为 false，INVENTOROS_INSTALLED 设为 true，然后登录。",
       "locked": "请先使用安装令牌解锁安装程序。",
       "invalidToken": "安装令牌不正确。",
       "unlocked": "安装程序已解锁。"
@@ -3735,7 +3764,12 @@
       "needed": "此项需要审批后才能继续。准备就绪后请提交。",
       "pending": "等待审批人处理。在此之前无法修改或发送。",
       "approved": "已由 {name} 批准。",
-      "rejected": "已由 {name} 拒绝。"
+      "rejected": "已由 {name} 拒绝。",
+      "review": {
+        "pending": "已在扫描站记账，正在等待复核。驳回将通过第二张调拨单把货物移回。",
+        "approved": "{name} 已确认。",
+        "rejected": "{name} 已驳回，并由调拨单 {transfer} 冲回。"
+      }
     },
     "settings": {
       "orders": "销售订单发货前需要审批",
@@ -3756,8 +3790,30 @@
       "stockTransfers": "库存调拨发货前需要审批",
       "stockTransfersHelp": "新调拨单需获批后才能标记为运输中或已完成。",
       "adminsSelfApprove": "管理员可以批准自己的申请",
-      "adminsSelfApproveHelp": "其他人都不能批准自己提交的申请。关闭此项可让管理员遵守相同规则。"
-    }
+      "adminsSelfApproveHelp": "其他人都不能批准自己提交的申请。关闭此项可让管理员遵守相同规则。",
+      "stationMoves": "扫描站移库",
+      "transfersBefore": "记账前审批",
+      "transfersBeforeHelp": "在扫描站完成的移库与其他调拨一样需要等待审批，获批后才记账。",
+      "transfersReviewAfter": "移库后复核（仅限扫描站移库）",
+      "transfersReviewAfterHelp": "在扫描站完成的移库会立即记账并提交复核。确认后保持不变；驳回则通过第二张调拨单将货物移回。在其他地方创建的调拨仍需等待审批。"
+    },
+    "kind": {
+      "review": "复核"
+    },
+    "reviewHint": "已在扫描站记账。确认它，或驳回以将货物移回。",
+    "reviewStatus": {
+      "pending": "待复核",
+      "approved": "已确认",
+      "rejected": "已驳回并冲回"
+    },
+    "reviewDecided": {
+      "approved": "{name} 已确认",
+      "rejected": "{name} 已驳回，并由调拨单 {transfer} 冲回"
+    },
+    "acknowledge": "确认",
+    "rejectAndReverse": "驳回并冲回",
+    "confirmAcknowledge": "提交确认",
+    "confirmRejectAndReverse": "驳回并将货物移回"
   },
   "cycleCounts": {
     "title": "循环盘点计划",
@@ -3927,6 +3983,9 @@
       "reasonPlaceholder": "退货或换货原因...",
       "notesOptional": "备注（选填）",
       "notesPlaceholder": "其他备注...",
+      "notesVisibleHint": "在门户中向客户显示。",
+      "internalNotes": "内部备注（可选）",
+      "internalNotesHint": "仅员工可见。",
       "selectItems": "选择要退回的商品",
       "ordered": "已订购：{count}",
       "alreadyReturned": "（已退回 {count}）",
@@ -3965,6 +4024,9 @@
       "rejectWarning": "拒绝后此退货将被关闭。此操作无法撤销。",
       "rejectReason": "拒绝原因",
       "rejectPlaceholder": "为什么拒绝此退货？",
+      "customerNotes": "向客户显示的备注",
+      "internalNotes": "内部备注（仅员工可见）",
+      "rejectReasonHint": "客户会在门户中看到此原因。",
       "rejecting": "拒绝中..."
     }
   },
@@ -4163,6 +4225,8 @@
       "resend": "重新发送邀请",
       "revoke": "撤销访问权限",
       "confirmRevoke": "要撤销 {email} 的门户访问权限吗？对方将被退出登录，除非再次受邀，否则无法重新登录。",
+      "unlock": "解除登录限制",
+      "signInLimited": "密码错误次数过多，登录已暂停。之前登录过的浏览器仍可正常使用。",
       "empty": "暂无门户联系人。",
       "lastLogin": "最近登录 {date}",
       "invited": "邀请于 {date}",
@@ -4283,7 +4347,9 @@
       "confirmCancel": "确定要取消此调拨吗？",
       "prepareTransfer": "准备库存",
       "shipTransfer": "发出调拨",
-      "receiveTransfer": "接收调拨"
+      "receiveTransfer": "接收调拨",
+      "reviewBanner": "此移库在扫描站发生时即已记账，之后再进行复核。",
+      "openReversal": "打开调拨单 {transfer}"
     }
   },
   "tax": {
@@ -4606,7 +4672,12 @@
       "otherShipment": "已拣入 {shipment}",
       "batchSurplus": "超过记录数量(已扫描 {scanned},已记录 {recorded})",
       "documentChanged": "核对开始后此单据已更改。结果按其当前内容比较。",
-      "rescan": "撤销并重新扫描这些单元"
+      "rescan": "撤销并重新扫描这些单元",
+      "recordSerials": "记录已扫描的序列号",
+      "freeSerial": "未分配，可记录",
+      "recordedSerial": "已记录 {serial}，替换 {replaced}",
+      "recordedSerialAssigned": "已记录 {serial}",
+      "notRecorded": "这些序列号无法记录。请撤销它们的扫描，或按“完成”在不记录的情况下结束。"
     },
     "workflows": {
       "receive": "收货",
@@ -4715,7 +4786,37 @@
       "actions": "操作",
       "cancelSession": "取消会话",
       "cancelConfirm": "取消 {user} 开始的{workflow}会话？已应用的更改保持不变。",
-      "cancelFailed": "无法取消该会话。"
+      "cancelFailed": "无法取消该会话。",
+      "recordSerial": "记录序列号",
+      "serialNumber": "序列号"
+    },
+    "settings": {
+      "tab": "扫描站",
+      "title": "扫描站",
+      "description": "扫描站在核验订单和发货时可以更改的内容。",
+      "verifySerialSubstitution": "记录核验时扫描的空闲序列号",
+      "verifySerialSubstitutionHelp": "开启后，核验时扫描到的序列号若不属于该订单但处于空闲状态，可在“完成”时通过“记录已扫描的序列号”记录到订单行，替换一个未被扫描的已分配序列号。需要编辑产品的权限。"
     }
+  },
+  "failedJobs": {
+    "title": "失败的任务",
+    "hubDescription": "重试或删除失败的后台任务。",
+    "description": "整个安装中失败的后台任务。",
+    "view": "查看失败的任务",
+    "retention": "失败的任务将在 {days} 天后删除。",
+    "unsupported": "此安装不在数据库中保存失败的任务。要重试，请在服务器上运行：",
+    "job": "任务",
+    "unknownJob": "未知任务",
+    "queue": "队列",
+    "failedAt": "失败时间",
+    "error": "错误",
+    "retry": "重试",
+    "retryAll": "全部重试",
+    "cannotRetry": "无法重试：该任务类已不存在。",
+    "importAgain": "无法重试：导入失败时会删除上传的文件。请重新导入该文件。",
+    "confirmRetryAll": "重试所有可以重试的失败任务吗？",
+    "confirmDelete": "删除这个失败的任务吗？删除后将无法重试。",
+    "emptyTitle": "没有失败的任务",
+    "emptyDescription": "失败的任务会显示在这里。"
   }
 }

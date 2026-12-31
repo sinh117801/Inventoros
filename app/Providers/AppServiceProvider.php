@@ -69,6 +69,7 @@ use App\Domains\Stock\Observers\StockTransferObserver;
 use App\Domains\Stock\Observers\WarehouseObserver;
 use App\Support\ApplicationUrl;
 use App\Support\BreachedPasswordVerifier;
+use App\Support\SchedulerHealth;
 use Dedoc\Scramble\Scramble;
 use Dedoc\Scramble\Support\Generator\OpenApi;
 use Dedoc\Scramble\Support\Generator\SecurityScheme;
@@ -76,6 +77,10 @@ use Illuminate\Auth\Events\Authenticated;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Console\Events\ScheduledBackgroundTaskFinished;
+use Illuminate\Console\Events\ScheduledTaskFailed;
+use Illuminate\Console\Events\ScheduledTaskFinished;
+use Illuminate\Console\Events\ScheduledTaskStarting;
 use Illuminate\Contracts\Auth\Access\Gate as GateContract;
 use Illuminate\Contracts\Database\ModelIdentifier;
 use Illuminate\Contracts\Validation\UncompromisedVerifier;
@@ -83,10 +88,12 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Events\TransactionRolledBack;
+use Illuminate\Foundation\Events\DiagnosingHealth;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Mail\Markdown;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
@@ -177,12 +184,14 @@ class AppServiceProvider extends ServiceProvider
         // or HTML stays text instead of becoming a link in the email.
         Markdown::withSecuredEncoding();
 
-        // Organization SMTP connections that go to the address their host
-        // check approved, with TLS still verified against the host name.
-        // Added whenever a mail manager is built, so a request that sends no
-        // mail does not load one and a rebuilt manager still has it.
+        // Organization SMTP connections that go to the addresses their host
+        // check approved (the next one when one is down), with TLS still
+        // verified against the host name. Added whenever a mail manager is
+        // built, so a request that sends no mail does not load one and a
+        // rebuilt manager still has it.
         $this->callAfterResolving('mail.manager', static function ($mail): void {
             $mail->extend(OrganizationMailer::PINNED_SMTP_TRANSPORT, OrganizationMailer::pinnedSmtpTransport(...));
+            $mail->extend(OrganizationMailer::PINNED_SMTP_ADDRESS_TRANSPORT, OrganizationMailer::pinnedSmtpAddressTransport(...));
         });
 
         // Every new password (sign-up, reset, invitation, account settings,
@@ -278,10 +287,22 @@ class AppServiceProvider extends ServiceProvider
         ShippingSetting::observe(ShippingSettingSecurityObserver::class);
         ExchangeRateSetting::observe(ExchangeRateSettingSecurityObserver::class);
 
+        // Scheduled tasks that keep failing are reported on the dashboard.
+        Event::listen(ScheduledTaskStarting::class, [SchedulerHealth::class, 'taskStarting']);
+        Event::listen(ScheduledTaskFinished::class, [SchedulerHealth::class, 'taskFinished']);
+        Event::listen(ScheduledBackgroundTaskFinished::class, [SchedulerHealth::class, 'backgroundTaskFinished']);
+        Event::listen(ScheduledTaskFailed::class, [SchedulerHealth::class, 'taskFailed']);
+
         // A purchase order, invoice or shipment email is "sent" when it is
         // delivered, not when it is queued.
         Event::listen(MessageSent::class, [DocumentEmailDelivered::class, 'record']);
         Event::listen(TransactionRolledBack::class, [DomainHooks::class, 'handleRollback']);
+
+        // The container health check (/up) fails while the database cannot
+        // be reached. The cache and queue are not checked: with the database
+        // drivers they are the same database. /up stays up in maintenance
+        // mode, which the framework exempts it from.
+        Event::listen(DiagnosingHealth::class, fn () => DB::connection()->select('select 1'));
 
         // Scramble API documentation - Bearer token security
         Scramble::afterOpenApiGenerated(function (OpenApi $openApi) {

@@ -46,6 +46,10 @@ export const ACTION_KEYS = [
     'plugin.deactivated',
     'plugin.deleted',
     'auth.password_check_failed',
+    'auth.password_check_locked',
+    'auth.sign_in_unlocked',
+    'two_factor.unlocked',
+    'portal.sign_in_unlocked',
     'user.password_changed',
     'user.email_changed',
     'update.started',
@@ -60,8 +64,11 @@ export const ACTION_KEYS = [
     'webhook.deleted',
     'settings.shipping_changed',
     'settings.exchange_rates_changed',
+    'queue.failed_job_retried',
+    'queue.failed_job_deleted',
     'serial_unreadable',
     'serial_unreadable_undone',
+    'serial_unreadable_resolved',
 ];
 
 // Model basenames that appear as activity subjects.

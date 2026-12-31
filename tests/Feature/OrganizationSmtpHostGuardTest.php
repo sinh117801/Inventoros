@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Domains\Organizations\Services\PinnedEsmtpTransport;
+use App\Domains\Organizations\Services\PinnedSmtpTransport;
+use App\Domains\Organizations\Services\PinnedSocketStream;
 use App\Models\Auth\Organization;
 use App\Models\Setting;
 use App\Models\System\SystemSetting;
@@ -16,8 +19,14 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use RuntimeException;
+use Symfony\Component\Mailer\Envelope;
+use Symfony\Component\Mailer\Exception\TransportException;
+use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
+use Symfony\Component\Mailer\Transport\Smtp\Stream\AbstractStream;
 use Symfony\Component\Mailer\Transport\Smtp\Stream\SocketStream;
+use Symfony\Component\Mime\Address;
+use Symfony\Component\Mime\RawMessage;
 use Tests\TestCase;
 
 /**
@@ -118,11 +127,111 @@ class OrganizationSmtpHostGuardTest extends TestCase
         return $transport;
     }
 
+    /** @return array<int, string> the addresses the tenant mailer will try, in order */
+    private function pinnedHosts(Organization $org): array
+    {
+        $transport = Mail::mailer(OrganizationMailer::for($org->id))->getSymfonyTransport();
+        $this->assertInstanceOf(PinnedSmtpTransport::class, $transport);
+
+        return array_map(fn (EsmtpTransport $address): string => $address->getStream()->getHost(), $transport->transports());
+    }
+
+    /** A relay that greets, takes one message and queues it. */
+    private const ACCEPTS = "220 relay ESMTP\r\n250 relay\r\n250 ok\r\n250 ok\r\n250 ok\r\n354 go\r\n250 queued\r\n";
+
+    /** The same open connection taking a second message. */
+    private const ACCEPTS_AGAIN = "250 ok\r\n250 ok\r\n354 go\r\n250 queued\r\n";
+
+    /**
+     * Replace the per-address connection with scripted relays: null for an
+     * address that refuses the connection, else the lines it answers with.
+     * Records each address connection built, each address contacted, and
+     * what was written to it.
+     *
+     * @param  array<string, string|null>  $script
+     */
+    private function relays(array $script): object
+    {
+        $relays = new class
+        {
+            /** @var array<int, array<string, mixed>> config of each address connection built */
+            public array $built = [];
+
+            /** @var array<int, string> addresses a connection was opened to, in order */
+            public array $contacted = [];
+
+            /** @var array<string, string> */
+            public array $written = [];
+        };
+
+        Mail::extend(OrganizationMailer::PINNED_SMTP_ADDRESS_TRANSPORT, function (array $config) use ($script, $relays): EsmtpTransport {
+            $relays->built[] = $config;
+            $host = (string) $config['host'];
+
+            return new PinnedEsmtpTransport($host, 25, false, null, null, new class($host, $script[$host] ?? null, $relays) extends AbstractStream
+            {
+                public function __construct(private readonly string $address, private readonly ?string $replies, private readonly object $relays) {}
+
+                public function initialize(): void
+                {
+                    $this->relays->contacted[] = $this->address;
+                    if ($this->replies === null) {
+                        throw new TransportException(sprintf('Connection could not be established with host "%s:25": refused', $this->address));
+                    }
+
+                    $this->out = fopen('php://memory', 'r+');
+                    fwrite($this->out, $this->replies);
+                    rewind($this->out);
+                    $this->in = fopen('php://memory', 'r+');
+                }
+
+                public function write(string $bytes, bool $debug = true): void
+                {
+                    parent::write($bytes, $debug);
+                    $this->relays->written[$this->address] = ($this->relays->written[$this->address] ?? '').$bytes;
+                }
+
+                /** The whole script is buffered; a real server sends one reply at a time. */
+                public function hasPendingData(): bool
+                {
+                    return false;
+                }
+
+                public function disableTls(): static
+                {
+                    return $this;
+                }
+
+                public function setHost(string $host): static
+                {
+                    return $this;
+                }
+
+                public function setPort(int $port): static
+                {
+                    return $this;
+                }
+
+                public function isTLS(): bool
+                {
+                    return false;
+                }
+
+                protected function getReadConnectionDescription(): string
+                {
+                    return $this->address.':25';
+                }
+            });
+        });
+
+        return $relays;
+    }
+
     /** @return array<string, mixed> */
     private function tlsOptions(EsmtpTransport $transport): array
     {
         $stream = $transport->getStream();
-        $this->assertInstanceOf(SocketStream::class, $stream);
+        $this->assertTrue($stream instanceof SocketStream || $stream instanceof PinnedSocketStream);
 
         return $stream->getStreamOptions()['ssl'] ?? [];
     }
@@ -210,7 +319,214 @@ class OrganizationSmtpHostGuardTest extends TestCase
         $this->storeSmtpDirectly($this->tenantOrg, 'smtp.example.com');
         $this->dns(['2001:4860:4860::8888', '8.8.4.4']);
 
-        $this->assertSame('8.8.4.4', $this->transportFor($this->tenantOrg)->getStream()->getHost());
+        $this->assertSame(['8.8.4.4', '[2001:4860:4860::8888]'], $this->pinnedHosts($this->tenantOrg));
+    }
+
+    public function test_at_most_three_checked_addresses_are_tried_ipv4_first(): void
+    {
+        $this->storeSmtpDirectly($this->tenantOrg, 'smtp.example.com');
+        $this->dns(['2001:4860:4860::8888', '8.8.4.4', '2001:4860:4860::8844', '8.8.8.8', '1.1.1.1']);
+
+        $this->assertSame(['8.8.4.4', '8.8.8.8', '1.1.1.1'], $this->pinnedHosts($this->tenantOrg));
+
+        Setting::withoutGlobalScopes()->where('organization_id', $this->tenantOrg->id)->delete();
+        Cache::flush();
+        $this->storeSmtpDirectly($this->tenantOrg, 'smtp.example.com');
+        $this->dns(['2001:4860:4860::8888', '8.8.4.4', '2001:4860:4860::8844']);
+
+        $this->assertSame(['8.8.4.4', '[2001:4860:4860::8888]', '[2001:4860:4860::8844]'], $this->pinnedHosts($this->tenantOrg));
+    }
+
+    /**
+     * Pinning changes where the connection goes, not how long the server may
+     * take to answer: with no mail timeout configured, PHP's
+     * default_socket_timeout applies as it does for any other mailer. Only
+     * opening the connection is cut short, so an address that does not
+     * answer leaves time to try the next one.
+     */
+    public function test_every_pinned_address_keeps_the_mail_timeout_and_the_host_name_for_tls(): void
+    {
+        $previous = ini_set('default_socket_timeout', '45');
+
+        try {
+            $this->storeSmtpDirectly($this->tenantOrg, 'smtp.example.com', ['email.smtp.port' => '587', 'email.smtp.encryption' => 'tls']);
+            $this->dns(['8.8.4.4', '8.8.8.8']);
+
+            $transport = Mail::mailer(OrganizationMailer::for($this->tenantOrg->id))->getSymfonyTransport();
+            $this->assertInstanceOf(PinnedSmtpTransport::class, $transport);
+
+            foreach ($transport->transports() as $address) {
+                $stream = $address->getStream();
+                $this->assertInstanceOf(PinnedSocketStream::class, $stream);
+                $this->assertSame(45.0, $stream->getTimeout());
+                $this->assertSame((float) OrganizationMailer::PINNED_SMTP_CONNECT_TIMEOUT, $stream->getConnectTimeout());
+                $this->assertSame(587, $stream->getPort());
+                $this->assertSame('smtp.example.com', $stream->getStreamOptions()['ssl']['peer_name'] ?? null);
+                $this->assertTrue($address->isTlsRequired());
+            }
+
+            $this->dns(['8.8.8.8']);
+            $this->assertSame(45.0, $this->transportFor($this->tenantOrg)->getStream()->getTimeout());
+        } finally {
+            ini_set('default_socket_timeout', (string) $previous);
+        }
+
+        // A configured timeout is kept, and connecting never waits longer.
+        $stream = OrganizationMailer::pinnedSmtpAddressTransport(['scheme' => 'smtp', 'host' => '8.8.8.8', 'port' => 587, 'timeout' => 7])->getStream();
+        $this->assertInstanceOf(PinnedSocketStream::class, $stream);
+        $this->assertSame(7.0, $stream->getTimeout());
+        $this->assertSame(7.0, $stream->getConnectTimeout());
+
+        $this->assertSame(10, OrganizationMailer::PINNED_SMTP_CONNECT_TIMEOUT);
+
+        // No limit on replies (a timeout of -1) still bounds connecting.
+        $stream = OrganizationMailer::pinnedSmtpAddressTransport(['scheme' => 'smtp', 'host' => '8.8.8.8', 'port' => 587, 'timeout' => -1])->getStream();
+        $this->assertInstanceOf(PinnedSocketStream::class, $stream);
+        $this->assertSame(10.0, $stream->getConnectTimeout());
+        $this->assertSame('smtp://8.8.8.8:587', (string) OrganizationMailer::pinnedSmtpAddressTransport(['scheme' => 'smtp', 'host' => '8.8.8.8', 'port' => 587]));
+    }
+
+    /**
+     * Real sockets: the first address never answers the connection (a
+     * documentation-only address, RFC 5737), so it gives up after the
+     * connect timeout and the next address is tried. That one accepts the
+     * connection but never greets, and is waited on for the full mail
+     * timeout: replies keep the read timeout.
+     */
+    public function test_a_dead_address_gives_up_at_the_connect_timeout_and_the_next_keeps_the_read_timeout(): void
+    {
+        $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+        $this->assertNotFalse($server, $errstr);
+        $port = (int) substr((string) strrchr((string) stream_socket_get_name($server, false), ':'), 1);
+        Log::spy();
+
+        $transport = OrganizationMailer::pinnedSmtpTransport([
+            'transport' => OrganizationMailer::PINNED_SMTP_TRANSPORT,
+            'scheme' => 'smtp',
+            'host' => '192.0.2.1',
+            'addresses' => ['192.0.2.1', '127.0.0.1'],
+            'peer_name' => 'smtp.tenant.test',
+            'port' => $port,
+            'timeout' => 3,
+            'connect_timeout' => 0.5,
+        ]);
+
+        $started = microtime(true);
+
+        try {
+            $transport->send(new RawMessage('Hi'), new Envelope(new Address('ops@example.com'), [new Address('me@example.com')]));
+            $this->fail('Neither address greets.');
+        } catch (TransportExceptionInterface $e) {
+            $elapsed = microtime(true) - $started;
+            $this->assertStringContainsString('127.0.0.1', $e->getMessage());
+            $this->assertStringContainsString('timed out', $e->getMessage());
+        } finally {
+            fclose($server);
+        }
+
+        // At most 0.5 s for the dead address, then 3 s waiting for a greeting.
+        // Connecting with the 3 s read timeout would take up to 6 s.
+        $this->assertGreaterThanOrEqual(2.9, $elapsed);
+        $this->assertLessThan(4.8, $elapsed);
+        Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context = []) => str_contains($message, 'next checked address')
+            && str_contains((string) ($context['address'] ?? ''), '192.0.2.1'))->once();
+    }
+
+    /**
+     * RFC 5321 asks a client to try the next address. Only addresses the
+     * host check approved are tried, and the name is never looked up again
+     * (a second answer could point at a private address).
+     */
+    public function test_mail_falls_back_to_the_next_checked_address_when_one_does_not_answer(): void
+    {
+        $this->storeSmtpDirectly($this->tenantOrg, 'smtp.tenant.test');
+        $this->mock(PublicHostResolver::class)->shouldReceive('resolve')->once()
+            ->with('smtp.tenant.test')->andReturn(['8.8.4.4', '8.8.8.8']);
+        $relays = $this->relays(['8.8.4.4' => null, '8.8.8.8' => self::ACCEPTS]);
+
+        $this->actingAs($this->tenantAdmin)
+            ->postJson(route('settings.email.test'), ['test_email' => 'me@example.com'])
+            ->assertOk();
+
+        $this->assertSame(['8.8.4.4', '8.8.8.8'], $relays->contacted);
+        $this->assertSame(['smtp.tenant.test', 'smtp.tenant.test'], array_column($relays->built, 'peer_name'));
+        $this->assertStringContainsString("RCPT TO:<me@example.com>\r\nDATA\r\n", $relays->written['8.8.8.8']);
+    }
+
+    public function test_the_address_that_answered_is_used_first_for_the_next_message(): void
+    {
+        $this->storeSmtpDirectly($this->tenantOrg, 'smtp.tenant.test');
+        $this->mock(PublicHostResolver::class)->shouldReceive('resolve')->once()->andReturn(['8.8.4.4', '8.8.8.8']);
+        $relays = $this->relays(['8.8.4.4' => null, '8.8.8.8' => self::ACCEPTS.self::ACCEPTS_AGAIN]);
+        Log::spy();
+
+        $mailer = Mail::mailer(OrganizationMailer::for($this->tenantOrg->id));
+        $mailer->raw('One', fn ($message) => $message->to('one@example.com'));
+        $mailer->raw('Two', fn ($message) => $message->to('two@example.com'));
+
+        // The operator can see a relay address is down.
+        Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context = []) => str_contains($message, 'next checked address')
+            && ($context['host'] ?? null) === 'smtp.tenant.test')->once();
+
+        // The second message goes over the open connection to 8.8.8.8.
+        $this->assertSame(['8.8.4.4', '8.8.8.8'], $relays->contacted);
+        $this->assertStringContainsString('RCPT TO:<two@example.com>', $relays->written['8.8.8.8']);
+    }
+
+    /**
+     * Once a server has greeted, a failure is not retried elsewhere: the
+     * first server may already have accepted the message (duplicate mail).
+     */
+    public function test_a_failure_after_the_greeting_is_not_retried_on_another_address(): void
+    {
+        $this->storeSmtpDirectly($this->tenantOrg, 'smtp.tenant.test');
+        $this->dns(['8.8.4.4', '8.8.8.8']);
+        $relays = $this->relays([
+            '8.8.4.4' => "220 relay ESMTP\r\n250 relay\r\n250 ok\r\n250 ok\r\n250 ok\r\n354 go\r\n451 lost\r\n",
+            '8.8.8.8' => self::ACCEPTS,
+        ]);
+
+        try {
+            Mail::mailer(OrganizationMailer::for($this->tenantOrg->id))->raw('Hi', fn ($message) => $message->to('me@example.com'));
+            $this->fail('The first server failed after DATA; the message must not be sent again elsewhere.');
+        } catch (TransportExceptionInterface $e) {
+            $this->assertStringContainsString('451', $e->getMessage());
+        }
+
+        $this->assertSame(['8.8.4.4'], $relays->contacted, 'The second address must not be contacted.');
+    }
+
+    public function test_when_no_checked_address_answers_the_last_error_is_reported(): void
+    {
+        $this->storeSmtpDirectly($this->tenantOrg, 'smtp.tenant.test');
+        $this->mock(PublicHostResolver::class)->shouldReceive('resolve')->once()->andReturn(['8.8.4.4', '8.8.8.8', '1.1.1.1']);
+        $relays = $this->relays(['8.8.4.4' => null, '8.8.8.8' => "421 busy\r\n", '1.1.1.1' => null]);
+
+        try {
+            Mail::mailer(OrganizationMailer::for($this->tenantOrg->id))->raw('Hi', fn ($message) => $message->to('me@example.com'));
+            $this->fail('No address answered.');
+        } catch (TransportExceptionInterface $e) {
+            $this->assertStringContainsString('1.1.1.1', $e->getMessage());
+        }
+
+        $this->assertSame(['8.8.4.4', '8.8.8.8', '1.1.1.1'], $relays->contacted);
+    }
+
+    public function test_a_host_with_any_private_address_is_refused_before_any_address_is_tried(): void
+    {
+        $this->storeSmtpDirectly($this->tenantOrg, 'smtp.tenant.test');
+        $this->dns(['10.0.0.7', '8.8.4.4', '8.8.8.8']);
+        $relays = $this->relays(['8.8.4.4' => self::ACCEPTS, '8.8.8.8' => self::ACCEPTS]);
+
+        try {
+            OrganizationMailer::for($this->tenantOrg->id);
+            $this->fail('A host with a private address must be refused.');
+        } catch (RuntimeException) {
+            // expected
+        }
+
+        $this->assertSame([], $relays->built);
+        $this->assertSame([], $relays->contacted);
     }
 
     public function test_a_tenant_ip_literal_host_is_used_as_given(): void

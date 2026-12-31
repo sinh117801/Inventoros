@@ -7,6 +7,7 @@ namespace App\Domains\Scanning\Services;
 use App\Domains\Catalog\Models\Product;
 use App\Domains\Fulfillment\Enums\ShipmentStatus;
 use App\Domains\Fulfillment\Models\Shipment;
+use App\Domains\Fulfillment\Models\ShipmentItem;
 use App\Domains\Organizations\Models\User;
 use App\Domains\Platform\Exceptions\InvalidStateException;
 use App\Domains\Sales\Models\Order;
@@ -16,6 +17,7 @@ use App\Domains\Scanning\Exceptions\StationRefusal;
 use App\Domains\Scanning\Models\ScanSession;
 use App\Domains\Scanning\Models\ScanSessionLine;
 use App\Domains\Scanning\Models\ScanSessionUnit;
+use App\Domains\Scanning\Support\ScanningSettings;
 use App\Domains\Stock\Enums\TrackingType;
 use App\Domains\Stock\Models\ProductBatch;
 use App\Domains\Stock\Models\ProductSerial;
@@ -380,13 +382,492 @@ final class PickTrackedUnits
         }
     }
 
+    // ==================== FREE SERIALS AT VERIFY ====================
+
+    /**
+     * Whether a serial scanned at Verify that is allocated to no line of the
+     * order is a "free serial" the session can record on $item, the order
+     * line it was scanned for. Changes nothing.
+     *
+     * Null when it is not one, and the scan stays a plain "not allocated"
+     * unit: the organization has verify_serial_substitution off; the session
+     * checks a shipment a station pick created (there a free serial is a
+     * packing mistake, and the picked unit may be in a tote rather than its
+     * bin); the line is not a serial line of the serial's product; or the
+     * serial is not free (not available, held by a stock reservation, of
+     * another product, or held by an open pick of any order).
+     *
+     * Otherwise 'recordable' says whether it can be recorded now; when not,
+     * 'reason' says why (a line partly shipped by a shipment the station did
+     * not create, nothing left on the line to replace, or a swap on a line
+     * not every unit of which was scanned: an assigned serial that was not
+     * scanned may still be in the box).
+     *
+     * @return array{recordable: bool, reason: string|null}|null
+     */
+    public function freeSerial(ScanSession $session, ?OrderItem $item, ProductSerial $serial): ?array
+    {
+        if ($item === null || $session->workflow !== 'verify'
+            || ! ScanningSettings::forOrganization((int) $session->organization_id)->verifySerialSubstitution
+            || $this->pickedAtStation($session)
+            || (int) $item->order_id !== (int) $this->orderIdFor($session)
+            || $this->tracking($item) !== TrackingType::SERIAL->value
+            || $this->heldByOpenPick($session, $serial)) {
+            return null;
+        }
+
+        $order = Order::withoutGlobalScopes()->find($item->order_id);
+        if ($order === null) {
+            return null;
+        }
+
+        try {
+            $outcome = $this->allocation->serialScanOutcome($item, $serial, $this->protectedSerialIds($session, $order, $item));
+        } catch (InvalidStateException $e) {
+            return $e->errorCode === 'line_full' ? ['recordable' => false, 'reason' => $e->getMessage()] : null;
+        }
+
+        if ($this->shippedElsewhere($item, $this->verifiedShipmentId($session)) > 0) {
+            return ['recordable' => false, 'reason' => $this->shippedElsewhereReason($item)];
+        }
+
+        $blocked = $outcome === 'swap' ? $this->swapBlockedReason($session, $item) : null;
+        if ($blocked !== null) {
+            return ['recordable' => false, 'reason' => $blocked];
+        }
+
+        return ['recordable' => true, 'reason' => null];
+    }
+
+    /**
+     * How many free serials a verify session could record, and whether this
+     * user may record them ("Record scanned serials" on Done): the setting is
+     * on, the user may edit products, the session does not check a shipment
+     * a station pick created, and the warehouse rule for tracked stock allows
+     * every product of the free serials.
+     *
+     * @return array{free: int, allowed: bool}
+     */
+    public function recordableSerials(User $user, ScanSession $session): array
+    {
+        $free = array_values(array_filter($this->mismatchedUnits($session), fn (array $unit) => $unit['kind'] === 'free'));
+
+        // The warehouse rule recordScannedSerial() applies, for the products
+        // of the free serials, so a user it refuses is not offered the button.
+        $products = Product::withoutGlobalScopes()
+            ->whereIn('id', ProductSerial::withoutGlobalScopes()
+                ->where('organization_id', $session->organization_id)
+                ->whereIn('serial_number', array_column($free, 'code'))
+                ->whereIn('product_id', $this->productIdsFor($session) ?? [])
+                ->pluck('product_id')
+                ->all())
+            ->get();
+
+        return [
+            'free' => count($free),
+            'allowed' => ScanningSettings::forOrganization((int) $session->organization_id)->verifySerialSubstitution
+                && $user->hasPermission('edit_products')
+                && ! $this->pickedAtStation($session)
+                && $products->every(fn (Product $product) => $this->warehouseAllows($user, $product)),
+        ];
+    }
+
+    /**
+     * "Record scanned serials": write every free serial a verify session
+     * scanned to its order line, inside the completion transaction. The
+     * caller holds the order row lock, then the session lock; this takes the
+     * products, then the serials, as pick completion does.
+     *
+     * All or nothing: if any free serial cannot be recorded, nothing is
+     * written (the caller's transaction rolls back) and the refusal lists
+     * why. Units that are not free serials stay as they are, mismatches.
+     *
+     * @return list<array{serial: string, replaced: string|null, label: string|null}>
+     *
+     * @throws StationRefusal
+     */
+    public function recordFreeSerials(User $user, ScanSession $session, Order $order): array
+    {
+        $this->authorizeRecording($user, $session);
+
+        $candidates = [];
+        $blocked = [];
+        foreach ($this->sessionUnits($session)->whereNotNull('product_serial_id') as $unit) {
+            $serial = ProductSerial::withoutGlobalScopes()->find($unit->product_serial_id);
+            if ($serial === null || $this->allocatedToOrder((int) $order->id, $serial, null)) {
+                continue;
+            }
+
+            $free = $this->freeSerial($session, $this->unitItem($unit), $serial);
+            if ($free === null) {
+                continue;
+            }
+
+            if (! $free['recordable']) {
+                $blocked[] = (string) $free['reason'];
+
+                continue;
+            }
+
+            $candidates[] = ['item' => $this->unitItem($unit), 'serial' => $serial, 'label' => $unit->line_label];
+        }
+
+        if ($candidates === []) {
+            throw new StationRefusal($blocked[0] ?? __('No scanned serial can be recorded.'));
+        }
+
+        // Lock order: products, then serials (the order row and the session
+        // are already locked by the caller).
+        Product::withoutGlobalScopes()
+            ->whereIn('id', array_unique(array_map(fn (array $c) => (int) $c['item']->product_id, $candidates)))
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+        ProductSerial::withoutGlobalScopes()
+            ->where('organization_id', $order->organization_id)
+            ->whereIn('id', array_map(fn (array $c) => (int) $c['serial']->id, $candidates))
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        $recorded = [];
+        $failures = [];
+        foreach ($candidates as $candidate) {
+            try {
+                $replaced = $this->recordScannedSerial($user, $session, $order, $candidate['item'], $candidate['serial']);
+                $recorded[] = ['serial' => (string) $candidate['serial']->serial_number, 'replaced' => $replaced, 'label' => $candidate['label']];
+            } catch (StationRefusal|InvalidStateException $e) {
+                $failures[] = $this->failure((string) $candidate['serial']->serial_number, $candidate['label'], $e);
+            }
+        }
+
+        if ($failures !== []) {
+            throw StationRefusal::notRecorded($failures);
+        }
+
+        return $recorded;
+    }
+
+    /**
+     * Record one serial scanned in a verify session on an order line of the
+     * session's order: confirmed when the line already holds it, otherwise
+     * assigned to a short line or swapped in for a serial the line holds that
+     * was not scanned in the session and that no pick holds. Writes the
+     * scanned_serial_assigned or scanned_serial_swapped activity entry.
+     *
+     * Checked here, again, under locks: verify_serial_substitution, the
+     * session not checking a station-picked shipment, edit_products, the
+     * warehouse rule OrderService applies to tracked stock, a line no shipment
+     * outside the station (other than the one verified) has shipped part of,
+     * a serial that is free, and, for a swap, a session line on which every
+     * unit was scanned.
+     *
+     * The caller holds the transaction and the order row lock, then the
+     * session lock; this locks the product, then the serials.
+     *
+     * @return string|null the serial number swapped out, if any
+     *
+     * @throws StationRefusal|InvalidStateException
+     */
+    public function recordScannedSerial(User $user, ScanSession $session, Order $order, OrderItem $item, ProductSerial $serial): ?string
+    {
+        $this->authorizeRecording($user, $session);
+
+        if ((int) $item->order_id !== (int) $order->id || (int) $order->id !== (int) $this->orderIdFor($session)
+            || $this->tracking($item) !== TrackingType::SERIAL->value) {
+            throw StationRefusal::because('This order line does not record serials.');
+        }
+
+        $product = Product::withoutGlobalScopes()->whereKey($item->product_id)->lockForUpdate()->first();
+        $label = (string) ($item->sku ?: $product?->sku);
+
+        if ($product === null || ! $this->warehouseAllows($user, $product)) {
+            throw StationRefusal::because('The stock of :item is also in warehouses you cannot access, so its serials cannot be recorded here.', ['item' => $label]);
+        }
+
+        if ($this->shippedElsewhere($item, $this->verifiedShipmentId($session)) > 0) {
+            throw new StationRefusal($this->shippedElsewhereReason($item));
+        }
+
+        if ($this->heldByOpenPick($session, $serial)) {
+            throw StationRefusal::because('Serial :serial is held by an open pick.', ['serial' => $serial->serial_number]);
+        }
+
+        $protected = $this->protectedSerialIds($session, $order, $item);
+
+        // A swap releases an assigned serial that was not scanned. That is
+        // only safe once every unit of the line was scanned by its serial:
+        // otherwise it may still be in the box. Filling a line that holds
+        // fewer serials than it fulfilled releases nothing.
+        if ($this->allocation->serialScanOutcome($item, $serial, $protected) === 'swap') {
+            $blocked = $this->swapBlockedReason($session, $item);
+            if ($blocked !== null) {
+                throw new StationRefusal($blocked);
+            }
+        }
+
+        $before = $this->pinnedSerials($item);
+        $outcome = $this->allocation->applyScannedSerial($item, $serial, $protected, [
+            'scan_session_id' => $session->id,
+            'document' => $session->reference_label,
+        ]);
+
+        if ($outcome !== 'swap') {
+            return null;
+        }
+
+        $out = array_diff_key($before, $this->pinnedSerials($item));
+
+        return $out === [] ? null : (string) reset($out);
+    }
+
+    /**
+     * Record the serial of a unit a finished verification counted without it
+     * (Unreadable), on the session line it was counted on. The caller holds
+     * the transaction, the order row lock and the session lock; this locks
+     * the product, then the serial.
+     *
+     * The unit is recorded on the session first, as if it had been scanned
+     * by its serial: it is in the box, so it is never swapped out, and it no
+     * longer counts as a unit without a serial. Then the serial is confirmed
+     * when the line already holds it (core is unchanged), or recorded through
+     * recordScannedSerial() under its rules: a swap is still refused while
+     * another unit of the line has no serial, since that unit may be the
+     * assigned serial a swap would release.
+     *
+     * Refused on a line with a return that was not rejected (core releases
+     * a returned line's serials without knowing which units came back), for
+     * a serial already scanned in the session (another unit), and, on a
+     * shipment, for a serial a station pick put into another shipment.
+     *
+     * @return array{outcome: 'confirm'|'assign'|'swap', replaced: string|null}
+     *
+     * @throws StationRefusal|InvalidStateException
+     */
+    public function resolveUnreadable(User $user, ScanSession $session, Order $order, ScanSessionLine $line, OrderItem $item, ProductSerial $serial): array
+    {
+        $label = (string) ($item->sku ?: Product::withoutGlobalScopes()->whereKey($item->product_id)->value('sku'));
+
+        if ($this->onReturn($item)) {
+            throw StationRefusal::because(':item is on a return, so its serials cannot be recorded here.', ['item' => $label]);
+        }
+
+        if ($this->scannedInSession($session, $serial)) {
+            throw StationRefusal::because('Serial :serial was already scanned in this session.', ['serial' => $serial->serial_number]);
+        }
+
+        $elsewhere = $session->reference_type === 'shipment' ? $this->pickedShipmentFor($session, $serial, (int) $order->id) : null;
+        if ($elsewhere !== null) {
+            throw StationRefusal::because('Serial :serial belongs to :shipment, not :document.', [
+                'serial' => $serial->serial_number,
+                'shipment' => $elsewhere['number'],
+                'document' => $session->reference_label,
+            ]);
+        }
+
+        // Lock order: the product, then the serial.
+        Product::withoutGlobalScopes()->whereKey($item->product_id)->lockForUpdate()->first();
+        $locked = ProductSerial::withoutGlobalScopes()->whereKey($serial->id)->lockForUpdate()->first()
+            ?? throw StationRefusal::because('That serial or batch was not found.');
+        $serial->setRawAttributes($locked->getAttributes(), true);
+
+        $this->record($line, $serial, null, 1);
+
+        try {
+            $outcome = $this->allocation->serialScanOutcome($item, $serial, $this->protectedSerialIds($session, $order, $item));
+        } catch (InvalidStateException $e) {
+            // Not a confirm: when recording is not allowed here at all (the
+            // setting, the permission, a station-picked shipment), say that
+            // rather than why this serial would not fit.
+            $this->authorizeRecording($user, $session);
+
+            throw $e;
+        }
+
+        if ($outcome === 'confirm') {
+            return ['outcome' => 'confirm', 'replaced' => null];
+        }
+
+        $replaced = $this->recordScannedSerial($user, $session, $order, $item, $serial);
+
+        return ['outcome' => $replaced === null ? 'assign' : 'swap', 'replaced' => $replaced];
+    }
+
+    /**
+     * Whether a return that was not rejected names the order line.
+     */
+    private function onReturn(OrderItem $item): bool
+    {
+        return DB::table('return_order_items')
+            ->join('return_orders', 'return_orders.id', '=', 'return_order_items.return_order_id')
+            ->where('return_order_items.order_item_id', $item->id)
+            ->where('return_orders.status', '!=', 'rejected')
+            ->exists();
+    }
+
+    /**
+     * The order line a verify session line stands for: an order line, or the
+     * order line of a shipment item. Null for a product not on the document.
+     */
+    public function orderItemForLine(string $lineKey, ?int $sourceId): ?OrderItem
+    {
+        if ($sourceId === null) {
+            return null;
+        }
+
+        if (str_starts_with($lineKey, 'shipment_item:')) {
+            $itemId = ShipmentItem::query()->whereKey($sourceId)->value('order_item_id');
+
+            return $itemId === null ? null : OrderItem::find((int) $itemId);
+        }
+
+        return str_starts_with($lineKey, 'item:') ? OrderItem::find($sourceId) : null;
+    }
+
+    /**
+     * The order line a session unit (as sessionUnits() reads it) was scanned
+     * for.
+     */
+    private function unitItem(object $unit): ?OrderItem
+    {
+        return $this->orderItemForLine((string) $unit->line_key, $unit->line_source_id === null ? null : (int) $unit->line_source_id);
+    }
+
+    /**
+     * Whether a verify session checks a shipment a station pick created.
+     */
+    public function pickedAtStation(ScanSession $session): bool
+    {
+        return $session->reference_type === 'shipment' && ScanSession::query()
+            ->where('organization_id', $session->organization_id)
+            ->where('workflow', 'pick')
+            ->where('shipment_id', $session->reference_id)
+            ->exists();
+    }
+
+    /**
+     * The rules every recording of a scanned serial at Verify checks first.
+     *
+     * @throws StationRefusal
+     */
+    private function authorizeRecording(User $user, ScanSession $session): void
+    {
+        if ($session->workflow !== 'verify' || ! in_array($session->reference_type, ['order', 'shipment'], true)) {
+            throw StationRefusal::because('Nothing to confirm in this workflow.');
+        }
+
+        if (! ScanningSettings::forOrganization((int) $session->organization_id)->verifySerialSubstitution) {
+            throw StationRefusal::because('Recording scanned serials at Verify is turned off for this organization.');
+        }
+
+        if (! $user->hasPermission('edit_products')) {
+            throw StationRefusal::because('Recording scanned serials needs permission to edit products.');
+        }
+
+        if ($this->pickedAtStation($session)) {
+            throw StationRefusal::because(':shipment was picked at the scan station, so its serials cannot be changed at Verify. A serial that is not allocated to it was packed by mistake.', [
+                'shipment' => $session->reference_label,
+            ]);
+        }
+    }
+
+    /**
+     * Serials a recording at Verify never swaps out of $item: every serial
+     * scanned in the session (they are in the box), and the serials picks
+     * hold on the line.
+     *
+     * @return list<int>
+     */
+    private function protectedSerialIds(ScanSession $session, Order $order, OrderItem $item): array
+    {
+        $scanned = $this->sessionUnits($session)
+            ->whereNotNull('product_serial_id')
+            ->map(fn ($unit) => (int) $unit->product_serial_id)
+            ->all();
+
+        return array_values(array_unique([...$scanned, ...$this->claimedSerialIds($this->claims($order), $item)]));
+    }
+
+    /**
+     * Whether an open pick session, of any order, holds the serial: that
+     * pick writes it to its own order line when it is finished.
+     */
+    private function heldByOpenPick(ScanSession $session, ProductSerial $serial): bool
+    {
+        return DB::table('scan_session_units')
+            ->join('scan_session_lines', 'scan_session_lines.id', '=', 'scan_session_units.scan_session_line_id')
+            ->join('scan_sessions', 'scan_sessions.id', '=', 'scan_session_lines.scan_session_id')
+            ->where('scan_session_units.organization_id', $session->organization_id)
+            ->where('scan_session_units.product_serial_id', $serial->id)
+            ->where('scan_sessions.organization_id', $session->organization_id)
+            ->where('scan_sessions.workflow', 'pick')
+            ->where('scan_sessions.status', ScanSession::OPEN)
+            ->exists();
+    }
+
+    private function verifiedShipmentId(ScanSession $session): ?int
+    {
+        return $session->reference_type === 'shipment' ? (int) $session->reference_id : null;
+    }
+
+    /**
+     * Why the session may not swap a serial out of the order line, or null
+     * when it may: every unit of the line in the box must have been scanned
+     * by its serial, so an assigned serial that was not scanned is not in
+     * the box. Refused when a unit was counted without a serial (Unreadable,
+     * or the plain barcode of a product whose serial is optional at Verify),
+     * and when fewer units were scanned than expected. Summed over the
+     * session lines for that order line.
+     */
+    private function swapBlockedReason(ScanSession $session, OrderItem $item): ?string
+    {
+        $lines = ScanSessionLine::where('scan_session_id', $session->id)
+            ->whereNotNull('source_id')
+            ->get()
+            ->filter(fn (ScanSessionLine $line) => (int) $this->orderItemForLine($line->line_key, $line->source_id)?->id === (int) $item->id);
+
+        $withSerial = ScanSessionUnit::whereIn('scan_session_line_id', $lines->pluck('id')->all())
+            ->whereNotNull('product_serial_id')
+            ->count();
+        $label = (string) ($item->sku ?: Product::withoutGlobalScopes()->whereKey($item->product_id)->value('sku'));
+
+        return match (true) {
+            (int) $lines->sum('quantity') > $withSerial => __('A unit of :item was verified without its serial, so its serials cannot be recorded here.', ['item' => $label]),
+            (int) $lines->sum('quantity') < (int) $lines->sum('expected') => __('Scan every unit of :item before recording its serials.', ['item' => $label]),
+            default => null,
+        };
+    }
+
+    private function shippedElsewhereReason(OrderItem $item): string
+    {
+        $label = (string) ($item->sku ?: Product::withoutGlobalScopes()->whereKey($item->product_id)->value('sku'));
+
+        return __('Part of :item was shipped outside the scan station, so it cannot be recorded here.', ['item' => $label]);
+    }
+
+    /**
+     * @return array<int, string> serial id => serial number, of the serials pinned to the line
+     */
+    private function pinnedSerials(OrderItem $item): array
+    {
+        return ProductSerial::withoutGlobalScopes()
+            ->where('order_item_id', $item->id)
+            ->where('status', ProductSerial::STATUS_SOLD)
+            ->pluck('serial_number', 'id')
+            ->mapWithKeys(fn ($number, $id) => [(int) $id => (string) $number])
+            ->all();
+    }
+
     // ==================== RESULTS AND DISPLAY ====================
 
     /**
      * Units a verification scanned that the document does not account for:
      *
      * - kind "not_allocated": a serial or batch allocated to no line of the
-     *   order (one entry per scan, as before);
+     *   order (one entry per scan, as before), with a "reason" when it is a
+     *   free serial that cannot be recorded (freeSerial());
+     * - kind "free": a serial allocated to no line of the order that the
+     *   session can record on its line ("Record scanned serials" on Done);
      * - kind "other_shipment": on a shipment, a serial of the order that a
      *   station pick put into another shipment of the order that is not
      *   cancelled (one entry per scan, with that shipment's number).
@@ -397,7 +878,7 @@ final class PickTrackedUnits
      *   recorded totals; quantity is the surplus). Scanning fewer is left to
      *   the line counts.
      *
-     * @return list<array{type: string, code: string, label: string|null, quantity: int, kind: string, shipment?: string, scanned?: int, recorded?: int, surplus?: int}>
+     * @return list<array{type: string, code: string, label: string|null, quantity: int, kind: string, reason?: string, shipment?: string, scanned?: int, recorded?: int, surplus?: int}>
      */
     public function mismatchedUnits(ScanSession $session): array
     {
@@ -417,13 +898,17 @@ final class PickTrackedUnits
             }
 
             if (! $this->allocatedToOrder($orderId, $serial, $batch)) {
+                // A free serial (see freeSerial()) can be recorded on Done;
+                // one that cannot be recorded yet says why.
+                $free = $serial !== null ? $this->freeSerial($session, $this->unitItem($unit), $serial) : null;
+
                 $mismatched[] = [
                     'type' => $serial !== null ? 'serial' : 'batch',
                     'code' => (string) ($serial?->serial_number ?? $batch?->batch_number),
                     'label' => $unit->line_label,
                     'quantity' => (int) $unit->quantity,
-                    'kind' => 'not_allocated',
-                ];
+                    'kind' => ($free['recordable'] ?? false) ? 'free' : 'not_allocated',
+                ] + (($free['reason'] ?? null) !== null ? ['reason' => $free['reason']] : []);
 
                 continue;
             }
@@ -822,9 +1307,10 @@ final class PickTrackedUnits
 
     /**
      * Units of the line in non-cancelled shipments the station did not
-     * create.
+     * create, other than $exceptShipmentId (the shipment a verify session
+     * checks: its units are the ones being scanned).
      */
-    private function shippedElsewhere(OrderItem $item): int
+    private function shippedElsewhere(OrderItem $item, ?int $exceptShipmentId = null): int
     {
         $organizationId = (int) Order::withoutGlobalScopes()->whereKey($item->order_id)->value('organization_id');
 
@@ -833,6 +1319,7 @@ final class PickTrackedUnits
             ->where('shipments.organization_id', $organizationId)
             ->where('shipment_items.order_item_id', $item->id)
             ->where('shipments.status', '!=', ShipmentStatus::CANCELLED->value)
+            ->when($exceptShipmentId !== null, fn ($q) => $q->where('shipments.id', '!=', $exceptShipmentId))
             ->whereNotIn('shipments.id', ScanSession::query()
                 ->select('shipment_id')
                 ->where('organization_id', $organizationId)
@@ -878,7 +1365,7 @@ final class PickTrackedUnits
             ->join('scan_session_lines', 'scan_session_lines.id', '=', 'scan_session_units.scan_session_line_id')
             ->where('scan_session_lines.scan_session_id', $session->id)
             ->orderBy('scan_session_units.id')
-            ->get(['scan_session_units.*', 'scan_session_lines.label as line_label'])
+            ->get(['scan_session_units.*', 'scan_session_lines.label as line_label', 'scan_session_lines.line_key as line_key', 'scan_session_lines.source_id as line_source_id'])
             ->toBase();
     }
 

@@ -229,6 +229,8 @@ const systemWarningMessage = (warning) => {
             : t('dashboard.systemHealth.schedulerNeverRan');
     if (warning.type === 'queue_backlog') return t('dashboard.systemHealth.queueBacklog', { count: warning.count });
     if (warning.type === 'failed_jobs') return t('dashboard.systemHealth.failedJobs', { count: warning.count });
+    if (warning.type === 'scheduled_task_failing')
+        return t('dashboard.systemHealth.scheduledTaskFailing', { task: warning.task, date: displayDateTime(warning.last_run) });
     return '';
 };
 const quickReorder = useQuickReorder(computed(() => props.reorderSuggestions));
@@ -781,8 +783,18 @@ const ordersStatusIcon = (status) => (status === 'delivered' ? Check : status ==
                             <X :size="18" />
                         </button>
                     </div>
-                    <p v-for="warning in systemWarnings" :key="warning.type">{{ systemWarningMessage(warning) }}</p>
-                    <p>{{ t('dashboard.systemHealth.help') }}</p>
+                    <p v-for="warning in systemWarnings" :key="`${warning.type}:${warning.task ?? ''}`">
+                        {{ systemWarningMessage(warning) }}
+                        <Link
+                            v-if="warning.type === 'failed_jobs' && $page.props.auth?.canManageUpdates"
+                            :href="route('settings.failed-jobs.index')"
+                            class="dashboard-text-link ds-focus-ring"
+                            >{{ t('failedJobs.view') }}<ArrowRight :size="13" aria-hidden="true"
+                        /></Link>
+                    </p>
+                    <p v-if="systemWarnings.some((warning) => warning.type !== 'scheduled_task_failing')">
+                        {{ t('dashboard.systemHealth.help') }}
+                    </p>
                     <div class="dashboard-dialog-actions">
                         <Button variant="outline" @click="showSystemModal = false">{{ t('common.cancel') }}</Button>
                     </div>

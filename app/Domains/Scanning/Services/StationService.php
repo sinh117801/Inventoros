@@ -31,13 +31,16 @@ use App\Domains\Scanning\Models\ScanSessionUnit;
 use App\Domains\Scanning\Support\Commands;
 use App\Domains\Scanning\Support\PendingUndo;
 use App\Domains\Scanning\Support\StationPermissions;
+use App\Domains\Scanning\Support\VariantBins;
 use App\Domains\Stock\Exceptions\InsufficientStockException;
 use App\Domains\Stock\Models\ProductLocation;
+use App\Domains\Stock\Models\ProductSerial;
 use App\Domains\Stock\Models\StockAdjustment;
 use App\Domains\Stock\Models\StockAdjustmentRequest;
 use App\Domains\Stock\Models\StockAudit;
 use App\Domains\Stock\Models\StockAuditItem;
 use App\Domains\Stock\Models\StockTransfer;
+use App\Domains\Stock\Services\InventoryWorkflowLock;
 use App\Domains\Stock\Services\StockAuditService;
 use App\Domains\Stock\Services\StockTransferService;
 use App\Domains\Stock\Services\WarehouseAccessService;
@@ -207,22 +210,37 @@ class StationService
      * Finish a session. A pick session hands its picked units to a new
      * pending core shipment; a verification stores its result.
      *
+     * A verification changes nothing in core, unless the user chose "Record
+     * scanned serials" ($recordSerials): then the free serials it scanned are
+     * written to their order lines first (PickTrackedUnits::
+     * recordFreeSerials()), all or none, and the result is compared after.
+     *
      * @throws StationRefusal
      */
-    public function complete(User $user, ScanSession $session): ScanSession
+    public function complete(User $user, ScanSession $session, bool $recordSerials = false): ScanSession
     {
         $this->assertOwnSession($user, $session);
         $this->authorizeWorkflow($user, $session->workflow, $session->reference_type);
         $this->authorizeSessionDocument($user, $session);
 
+        $recordSerials = $recordSerials && $session->workflow === 'verify';
+
         try {
-            return DB::transaction(function () use ($user, $session) {
+            return DB::transaction(function () use ($user, $session, $recordSerials) {
                 // A pick locks its order before the session, as every pick
                 // scan does, so completion and picking cannot deadlock.
-                $order = $session->workflow === 'pick'
+                // Recording serials at Verify changes the order's serials, so
+                // it takes the same locks in the same order.
+                $orderId = match (true) {
+                    $session->workflow === 'pick' => $session->reference_id,
+                    $recordSerials => $this->trackedUnits->orderIdFor($session)
+                        ?? throw StationRefusal::because('That document was not found.'),
+                    default => null,
+                };
+                $order = $orderId !== null
                     ? Order::withoutGlobalScopes()
                         ->where('organization_id', $user->organization_id)
-                        ->whereKey($session->reference_id)
+                        ->whereKey($orderId)
                         ->lockForUpdate()
                         ->firstOrFail()
                     : null;
@@ -235,7 +253,7 @@ class StationService
                     return $locked;
                 }
 
-                if ($order !== null) {
+                if ($order !== null && $locked->workflow === 'pick') {
                     $this->handOffPicks($user, $locked, $order);
                 }
 
@@ -243,7 +261,22 @@ class StationService
                     // Compare with the document as it is now, and say when it
                     // changed after the session opened.
                     $changed = $this->refreshVerifyLines($locked);
-                    $locked->summary = $this->verificationSummary($locked) + ['document_changed' => $changed];
+
+                    $recorded = [];
+                    if ($order !== null) {
+                        // Never on a document that cannot be verified any
+                        // more (cancelled or delivered since it opened).
+                        $document = $this->verifiedDocument($locked);
+                        if ($document === null) {
+                            throw StationRefusal::because('That document was not found.');
+                        }
+                        $this->assertVerifiable($document);
+
+                        $recorded = $this->trackedUnits->recordFreeSerials($user, $locked, $order);
+                    }
+
+                    $locked->summary = $this->verificationSummary($locked) + ['document_changed' => $changed]
+                        + ($recorded === [] ? [] : ['recorded_serials' => $recorded]);
 
                     // The document may have been cancelled or delivered since
                     // the session opened: the scans cannot "match" it then.
@@ -443,6 +476,181 @@ class StationService
         });
     }
 
+    /**
+     * Record the serial of a unit a finished verification took without it
+     * (an Unreadable override), once the serial is known. The serial is
+     * confirmed when the unit's order line already holds it; otherwise it is
+     * recorded on the line under the rules of "Record scanned serials"
+     * (PickTrackedUnits::resolveUnreadable()). The session's summary no
+     * longer counts the unit as verified without its serial.
+     *
+     * Appended, never edited: a new scan row in the session and a
+     * serial_unreadable_resolved entry pointing at the override's entry.
+     * Needs verify_without_serial and edit_products, besides the verify
+     * workflow and the document's warehouse; any such user may do it, not
+     * only the one who verified. Refused while the session is open (undo the
+     * scan instead), on a cancelled document, and on a line with a return.
+     *
+     * Locks the order, then the override scan (an undo locks the scan before
+     * the session), then the session, the product and the serials.
+     *
+     * @param  array<string, mixed>  $input  client_id, and serial_id or serial (the serial number)
+     * @return array{scan: Scan, duplicate: bool}
+     *
+     * @throws AuthorizationException
+     */
+    public function resolveUnreadable(User $user, ScanSession $session, Scan $original, array $input): array
+    {
+        if ($session->organization_id !== (int) $user->organization_id || (int) $original->scan_session_id !== $session->id
+            || $session->workflow !== 'verify') {
+            throw new AuthorizationException;
+        }
+
+        $this->authorizeWorkflow($user, $session->workflow, $session->reference_type);
+        $this->authorizeSessionDocument($user, $session);
+
+        if (! $user->hasPermission(Permission::VERIFY_WITHOUT_SERIAL) || ! $user->hasPermission('edit_products')) {
+            throw new AuthorizationException(__('Recording the serial of a unit verified without it needs permission to verify without the serial and to edit products.'));
+        }
+
+        $number = trim((string) ($input['serial'] ?? ''));
+        $request = ['action' => 'resolve_serial', 'code' => $number !== '' ? $number : null];
+
+        return $this->once($user, $session, (string) $input['client_id'], 'verify', $request, function (Scan $scan) use ($user, $session, $original, $input, $number) {
+            $orderId = $this->trackedUnits->orderIdFor($session) ?? throw StationRefusal::because('That document was not found.');
+            $order = Order::withoutGlobalScopes()
+                ->where('organization_id', $session->organization_id)
+                ->whereKey($orderId)
+                ->lockForUpdate()
+                ->first() ?? throw StationRefusal::because('That document was not found.');
+
+            $locked = Scan::whereKey($original->id)->lockForUpdate()->firstOrFail();
+            $plan = (array) ($locked->undo_data ?? []);
+            if ($locked->action !== 'verify' || $locked->outcome !== Scan::RECORDED || $locked->undone_at !== null || ! ($plan['unreadable'] ?? false)) {
+                throw StationRefusal::because('This scan did not verify a unit without its serial.');
+            }
+
+            $lockedSession = ScanSession::whereKey($session->id)->lockForUpdate()->firstOrFail();
+            if ($lockedSession->status === ScanSession::OPEN) {
+                throw StationRefusal::because('Finish the verification first, or undo the scan and scan the serial.');
+            }
+            if ($lockedSession->status !== ScanSession::COMPLETED) {
+                throw StationRefusal::because('This verification was cancelled.');
+            }
+
+            if ($this->resolutionOf($locked) !== null) {
+                throw StationRefusal::because('The serial of this unit was already recorded.');
+            }
+
+            $document = $this->verifiedDocument($lockedSession) ?? throw StationRefusal::because('That document was not found.');
+            if ($order->status === OrderStatus::CANCELLED || ($document instanceof Shipment && $document->status === ShipmentStatus::CANCELLED)) {
+                throw StationRefusal::because(':document is cancelled, so the serial cannot be recorded.', ['document' => $lockedSession->reference_label]);
+            }
+
+            $line = ScanSessionLine::where('scan_session_id', $session->id)
+                ->where('line_key', (string) array_key_first((array) ($plan['lines'] ?? [])))
+                ->first();
+            $item = $line !== null ? $this->trackedUnits->orderItemForLine($line->line_key, $line->source_id) : null;
+            if ($line === null || $item === null || (int) $item->order_id !== (int) $order->id || $this->trackedUnits->tracking($item) !== 'serial') {
+                throw StationRefusal::because('This order line does not record serials.');
+            }
+
+            $serials = ProductSerial::withoutGlobalScopes()
+                ->where('organization_id', $session->organization_id)
+                ->where('product_id', $item->product_id);
+            $serial = match (true) {
+                ! empty($input['serial_id']) => $serials->find((int) $input['serial_id']),
+                $number !== '' => $serials->where('serial_number', $number)->orderBy('id')->first(),
+                default => null,
+            } ?? throw StationRefusal::because('That serial or batch was not found.');
+
+            $result = $this->trackedUnits->resolveUnreadable($user, $lockedSession, $order, $line, $item, $serial);
+
+            $override = $this->overrideEntry($lockedSession, $locked);
+            $label = $this->overrideItem($override, $locked);
+            $replace = ['serial' => $serial->serial_number, 'item' => $label, 'scan' => $locked->id];
+
+            $scan->forceFill([
+                'action' => 'resolve_serial',
+                'outcome' => $result['outcome'] === 'confirm' ? Scan::RECORDED : Scan::APPLIED,
+                'code' => mb_substr((string) $serial->serial_number, 0, 255),
+                'product_id' => $item->product_id,
+                'quantity' => 1,
+                'effect_type' => 'scan',
+                'effect_id' => $locked->id,
+                'message' => match ($result['outcome']) {
+                    'confirm' => __('Serial :serial confirmed for :item, verified without its serial in scan #:scan.', $replace),
+                    'swap' => __('Serial :serial recorded for :item, verified without its serial in scan #:scan. It replaced :replaced on the line.', $replace + ['replaced' => (string) $result['replaced']]),
+                    default => __('Serial :serial recorded for :item, verified without its serial in scan #:scan.', $replace),
+                },
+            ])->save();
+
+            $this->logSerialUnreadableResolved($user, $lockedSession, $locked, $scan, $override, $label, (string) $serial->serial_number, $result);
+
+            // The stored result no longer counts the unit as taken on trust,
+            // and lists the serials recorded since.
+            $summary = (array) ($lockedSession->summary ?? []);
+            $summary['without_serial'] = $this->verifiedWithoutSerial($lockedSession);
+            $summary['resolved_serials'] = [...(array) ($summary['resolved_serials'] ?? []), [
+                'serial' => (string) $serial->serial_number,
+                'replaced' => $result['replaced'],
+                'label' => $line->label,
+                'scan_id' => $locked->id,
+            ]];
+            $lockedSession->summary = $summary;
+            $lockedSession->save();
+        });
+    }
+
+    /**
+     * The scan that recorded the serial of a unit an override verified
+     * without it, if any.
+     */
+    private function resolutionOf(Scan $override): ?Scan
+    {
+        return Scan::where('scan_session_id', $override->scan_session_id)
+            ->where('action', 'resolve_serial')
+            ->where('outcome', '!=', Scan::REFUSED)
+            ->where('effect_type', 'scan')
+            ->where('effect_id', $override->id)
+            ->first();
+    }
+
+    /**
+     * Record that the serial of a unit verified without it is now known. A
+     * new entry pointing at the override's own, which is never changed.
+     *
+     * @param  array{outcome: string, replaced: string|null}  $result
+     */
+    private function logSerialUnreadableResolved(User $user, ScanSession $session, Scan $original, Scan $scan, ?ActivityLog $override, string $item, string $serial, array $result): void
+    {
+        $replaced = $result['replaced'] !== null ? ", replacing {$result['replaced']}" : '';
+
+        ActivityLog::create([
+            'organization_id' => $session->organization_id,
+            'user_id' => $user->id,
+            'subject_type' => $session->getMorphClass(),
+            'subject_id' => $session->getKey(),
+            'action' => 'serial_unreadable_resolved',
+            'description' => "Recorded serial {$serial} for {$item} verified without its serial (scan #{$original->id}) in scan session #{$session->id} for {$session->reference_label}{$replaced}",
+            'properties' => [
+                'scan_id' => $scan->id,
+                'resolves_scan_id' => $original->id,
+                'reverses_activity_id' => $override?->id,
+                'overridden_by' => $original->user_id,
+                'scan_session_id' => $session->id,
+                'document' => $session->reference_label,
+                'product_id' => $original->product_id,
+                'product' => $item,
+                'serial' => $serial,
+                'outcome' => $result['outcome'],
+                'replaced' => $result['replaced'],
+            ],
+            'ip_address' => request()?->ip(),
+            'user_agent' => request()?->userAgent(),
+        ]);
+    }
+
     // ==================== WORKFLOWS ====================
 
     /**
@@ -460,12 +668,15 @@ class StationService
         }
 
         // Blind receipt: stock arrives without a purchase order, so it is a
-        // manual adjustment, held for approval when the rules say so.
-        $locationId = $variant === null ? $this->requiredLocationId($user, $input, 'location_id') : null;
-
-        // Variants have no location of their own here; the same warehouse rule
-        // as the adjust workflow applies (a restricted user is refused).
-        if ($variant !== null) {
+        // manual adjustment, held for approval when the rules say so. It goes
+        // into the bin scanned. Only a variant that keeps no stock in bins
+        // (none yet, and no product location to start one) may come in
+        // without one, and then, as on the adjustment screen, only for users
+        // not restricted to warehouses.
+        if ($variant === null || ! empty($input['location_id']) || VariantBins::binned($product, $variant)) {
+            $locationId = $this->requiredLocationId($user, $input, 'location_id');
+        } else {
+            $locationId = null;
             $this->warehouseAccess->authorizeLocation($user, null);
         }
 
@@ -581,10 +792,7 @@ class StationService
             throw StationRefusal::because('Choose an adjustment reason.');
         }
 
-        $locationId = null;
-        if ($variant === null && ! empty($input['location_id'])) {
-            $locationId = $this->locationId($user, (int) $input['location_id']);
-        }
+        $locationId = empty($input['location_id']) ? null : $this->locationId($user, (int) $input['location_id']);
 
         // Same rule as the core adjustment form: a restricted user changes
         // stock only in a bin of one of their warehouses.
@@ -612,8 +820,8 @@ class StationService
     private function move(User $user, array $input, Scan $scan): void
     {
         [$product, $variant] = $this->productAndVariant($user, $input);
-        if ($variant !== null) {
-            throw StationRefusal::because('Variants have no per-location stock. Move the product instead.');
+        if ($variant === null && $product->stocksOnVariants()) {
+            throw StationRefusal::because(':item is sold by variant. Scan the variant to move it.', ['item' => $this->label($product, null)]);
         }
 
         $quantity = $this->positiveQuantity($input);
@@ -624,12 +832,12 @@ class StationService
             throw StationRefusal::because('The destination is the same as the source.');
         }
 
-        $transfer = $this->transferAndMaybeComplete($user, $product, $from, $to, $quantity);
+        $transfer = $this->transferAndMaybeComplete($user, $product, $variant, $from, $to, $quantity);
 
-        $held = $transfer->approval_status === StockTransfer::APPROVAL_PENDING;
+        $held = $transfer->approval_status === StockTransfer::APPROVAL_PENDING && ! $transfer->isReview();
         $replace = [
             'qty' => $quantity,
-            'item' => $this->label($product, null),
+            'item' => $this->label($product, $variant),
             'from' => $this->locationLabel($from),
             'to' => $this->locationLabel($to),
             'transfer' => $transfer->transfer_number,
@@ -639,15 +847,18 @@ class StationService
             'action' => 'move',
             'outcome' => $held ? Scan::HELD : Scan::APPLIED,
             'product_id' => $product->id,
+            'product_variant_id' => $variant?->id,
             'location_id' => $from,
             'to_location_id' => $to,
             'quantity' => $quantity,
             'effect_type' => 'stock_transfer',
             'effect_id' => $transfer->id,
             'undo_data' => ['kind' => $held ? 'cancel_transfer' : 'reverse_move'],
-            'message' => $held
-                ? __('Move of :qty x :item from :from to :to is waiting for approval (:transfer). It is booked when approved.', $replace)
-                : __('Moved :qty x :item from :from to :to (:transfer).', $replace),
+            'message' => match (true) {
+                $held => __('Move of :qty x :item from :from to :to is waiting for approval (:transfer). It is booked when approved.', $replace),
+                $transfer->isReview() => __('Moved :qty x :item from :from to :to (:transfer). It is waiting for review.', $replace),
+                default => __('Moved :qty x :item from :from to :to (:transfer).', $replace),
+            },
         ]);
     }
 
@@ -869,6 +1080,7 @@ class StationService
         $units = [];
         $foreign = false;
         $elsewhere = null;
+        $free = null;
         if ($serial !== null || $batch !== null) {
             $units[] = $this->trackedUnits->record($line, $serial, $batch, $quantity)->id;
             $orderId = $this->trackedUnits->orderIdFor($session);
@@ -877,10 +1089,21 @@ class StationService
             if (! $extra && ! $foreign && $serial !== null && $session->reference_type === 'shipment') {
                 $elsewhere = $this->trackedUnits->pickedShipmentFor($session, $serial, $orderId);
             }
+
+            // A free serial can be recorded on its line on Done (Record
+            // scanned serials); nothing changes now.
+            if ($foreign && $serial !== null) {
+                $free = $this->trackedUnits->freeSerial($session, $this->trackedUnits->orderItemForLine($line->line_key, $line->source_id), $serial);
+            }
         }
 
         $over = $line->quantity > $line->expected;
         $item = $this->label($product, $variant);
+
+        // The override's log entry is written in this transaction, before the
+        // scan row is saved, so the scan keeps its id: undoing the scan and
+        // recording the unit's serial later both point at that entry.
+        $override = $unreadable ? $this->logSerialUnreadable($user, $session, $scan, $product, $item, $quantity) : null;
 
         $scan->forceFill([
             'action' => 'verify',
@@ -888,10 +1111,16 @@ class StationService
             'product_id' => $product->id,
             'product_variant_id' => $variant?->id,
             'quantity' => $quantity,
-            'undo_data' => ['kind' => 'unverify', 'lines' => [$line->line_key => $quantity], 'units' => $units] + ($unreadable ? ['unreadable' => true] : []),
+            'undo_data' => ['kind' => 'unverify', 'lines' => [$line->line_key => $quantity], 'units' => $units]
+                + ($override !== null ? ['unreadable' => true, 'activity_id' => $override->id] : []),
             'message' => match (true) {
                 $extra => __(':item is not on :document.', ['item' => $item, 'document' => $session->reference_label]),
-                $foreign && $serial !== null => __('Serial :serial is not allocated to :document.', ['serial' => $serial->serial_number, 'document' => $session->reference_label]),
+                $foreign && $serial !== null => __('Serial :serial is not allocated to :document.', ['serial' => $serial->serial_number, 'document' => $session->reference_label])
+                    .match (true) {
+                        $free === null => '',
+                        $free['recordable'] => ' '.__('It is free: record it on Done.'),
+                        default => ' '.$free['reason'],
+                    },
                 $foreign => __('Batch :batch is not allocated to :document.', ['batch' => $batch->batch_number, 'document' => $session->reference_label]),
                 $elsewhere !== null => __('Serial :serial belongs to :shipment, not :document.', ['serial' => $serial->serial_number, 'shipment' => $elsewhere['number'], 'document' => $session->reference_label]),
                 $over => __('Too many: :item scanned :scanned, expected :expected.', ['item' => $item, 'scanned' => $line->quantity, 'expected' => $line->expected]),
@@ -899,10 +1128,29 @@ class StationService
                 default => __(':item: :scanned of :expected.', ['item' => $item, 'scanned' => $line->quantity, 'expected' => $line->expected]),
             },
         ]);
+    }
 
-        if ($unreadable) {
-            $this->logSerialUnreadable($user, $session, $scan, $product, $item, $quantity);
+    /**
+     * The activity entry an Unreadable override wrote. Scans made since the
+     * scan keeps its id read it directly; older ones fall back to the
+     * session's serial_unreadable entries, matched on the scan id they name.
+     */
+    private function overrideEntry(ScanSession $session, Scan $override): ?ActivityLog
+    {
+        $entries = ActivityLog::where('organization_id', $session->organization_id)
+            ->where('action', 'serial_unreadable')
+            ->where('subject_type', $session->getMorphClass())
+            ->where('subject_id', $session->getKey());
+
+        $id = (int) ($override->undo_data['activity_id'] ?? 0);
+        if ($id > 0) {
+            $entry = (clone $entries)->whereKey($id)->first();
+            if ($entry !== null) {
+                return $entry;
+            }
         }
+
+        return $entries->get()->first(fn (ActivityLog $entry) => (int) ($entry->properties['scan_id'] ?? 0) === $override->id);
     }
 
     /**
@@ -912,20 +1160,8 @@ class StationService
      */
     private function logSerialUnreadableUndone(User $user, ScanSession $session, Scan $original, Scan $scan): void
     {
-        $override = ActivityLog::where('organization_id', $session->organization_id)
-            ->where('action', 'serial_unreadable')
-            ->where('subject_type', $session->getMorphClass())
-            ->where('subject_id', $session->getKey())
-            ->get()
-            ->first(fn (ActivityLog $entry) => (int) ($entry->properties['scan_id'] ?? 0) === $original->id);
-
-        // The override's entry names the unit as the station showed it.
-        $item = (string) ($override?->properties['product'] ?? '');
-        if ($item === '' && $original->product_id !== null) {
-            $product = Product::withoutGlobalScopes()->find($original->product_id);
-            $variant = $original->product_variant_id !== null ? ProductVariant::withoutGlobalScopes()->find($original->product_variant_id) : null;
-            $item = $product !== null ? $this->label($product, $variant) : '';
-        }
+        $override = $this->overrideEntry($session, $original);
+        $item = $this->overrideItem($override, $original);
 
         ActivityLog::create([
             'organization_id' => $session->organization_id,
@@ -951,14 +1187,31 @@ class StationService
     }
 
     /**
+     * The unit an override verified, as the station showed it: from the
+     * override's entry, else from the scan's product.
+     */
+    private function overrideItem(?ActivityLog $override, Scan $original): string
+    {
+        $item = (string) ($override?->properties['product'] ?? '');
+        if ($item === '' && $original->product_id !== null) {
+            $product = Product::withoutGlobalScopes()->find($original->product_id);
+            $variant = $original->product_variant_id !== null ? ProductVariant::withoutGlobalScopes()->find($original->product_variant_id) : null;
+            $item = $product !== null ? $this->label($product, $variant) : '';
+        }
+
+        return $item;
+    }
+
+    /**
      * Record in the activity log who verified a unit without its serial, in
      * which session and of which product. Written in the scan's transaction,
      * so a scan that is rolled back leaves no entry; undoing the scan later
-     * keeps it and writes its own (logSerialUnreadableUndone).
+     * keeps it and writes its own (logSerialUnreadableUndone), and so does
+     * recording the unit's serial later (logSerialUnreadableResolved).
      */
-    private function logSerialUnreadable(User $user, ScanSession $session, Scan $scan, Product $product, string $item, int $quantity): void
+    private function logSerialUnreadable(User $user, ScanSession $session, Scan $scan, Product $product, string $item, int $quantity): ActivityLog
     {
-        ActivityLog::create([
+        return ActivityLog::create([
             'organization_id' => $session->organization_id,
             'user_id' => $user->id,
             'subject_type' => $session->getMorphClass(),
@@ -1092,7 +1345,7 @@ class StationService
             type: 'correction',
             reason: __('Undo of scan station scan #:scan', ['scan' => $original->id]),
             notes: __('Scan station session #:session', ['session' => $original->scan_session_id]),
-            locationId: $variant ? null : $adjustment->location_id,
+            locationId: $adjustment->location_id,
         );
 
         $held = $result instanceof StockAdjustmentRequest;
@@ -1107,10 +1360,32 @@ class StationService
 
     private function undoMove(User $user, Scan $original, Scan $scan): void
     {
-        $product = $this->productById($user, (int) $original->product_id);
+        // Serialize with a review decision, which takes the same lock before
+        // it reverses a move: whichever comes second sees the first.
+        InventoryWorkflowLock::acquire((int) $user->organization_id);
 
-        $transfer = $this->transferAndMaybeComplete($user, $product, (int) $original->to_location_id, (int) $original->location_id, $original->quantity);
-        $held = $transfer->approval_status === StockTransfer::APPROVAL_PENDING;
+        // A reviewed move whose review was rejected has been moved back
+        // already, by the approver's reversing transfer.
+        $moved = $original->effect_type === 'stock_transfer'
+            ? StockTransfer::withoutGlobalScopes()->where('organization_id', $user->organization_id)->lockForUpdate()->find($original->effect_id)
+            : null;
+        if ($moved?->reversal_transfer_id !== null) {
+            throw StationRefusal::because('This move was reversed when its review was rejected (:transfer).', [
+                'transfer' => StockTransfer::withoutGlobalScopes()->whereKey($moved->reversal_transfer_id)->value('transfer_number'),
+            ]);
+        }
+
+        $product = $this->productById($user, (int) $original->product_id);
+        $variant = $original->product_variant_id === null ? null : $this->variantById($product, (int) $original->product_variant_id);
+
+        $transfer = $this->transferAndMaybeComplete($user, $product, $variant, (int) $original->to_location_id, (int) $original->location_id, $original->quantity);
+        $held = $transfer->approval_status === StockTransfer::APPROVAL_PENDING && ! $transfer->isReview();
+
+        // A reviewed move undone here must not be moved back again by
+        // rejecting its review (see ApprovalService::decide()).
+        if ($moved !== null && $moved->isReview()) {
+            $moved->forceFill(['undo_transfer_id' => $transfer->id])->save();
+        }
 
         $scan->forceFill([
             'outcome' => $held ? Scan::HELD : Scan::APPLIED,
@@ -1321,8 +1596,8 @@ class StationService
     }
 
     /**
-     * Units verified without their serial (unreadable) and not undone, per
-     * line. They do not make the session a mismatch, but the summary names
+     * Units verified without their serial (unreadable), not undone and whose
+     * serial was not recorded since, per line. They do not make the session a mismatch, but the summary names
      * them so the result does not read as if every serial was checked.
      *
      * @return list<array{label: string, count: int}>
@@ -1337,8 +1612,17 @@ class StationService
             ->orderBy('id')
             ->get(['id', 'undo_data']);
 
+        // Units whose serial was recorded later (resolveUnreadable()).
+        $resolved = Scan::where('scan_session_id', $session->id)
+            ->where('action', 'resolve_serial')
+            ->where('outcome', '!=', Scan::REFUSED)
+            ->where('effect_type', 'scan')
+            ->pluck('effect_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
         foreach ($scans as $scan) {
-            if (! ($scan->undo_data['unreadable'] ?? false)) {
+            if (! ($scan->undo_data['unreadable'] ?? false) || in_array($scan->id, $resolved, true)) {
                 continue;
             }
             foreach ($scan->undo_data['lines'] ?? [] as $key => $quantity) {
@@ -1410,7 +1694,7 @@ class StationService
             // refusal under the same client id so a retry gets the same answer.
             try {
                 $scan = Scan::create($base + [
-                    'action' => isset($input['undo']) ? 'undo' : $workflow,
+                    'action' => $input['action'] ?? (isset($input['undo']) ? 'undo' : $workflow),
                     'outcome' => Scan::REFUSED,
                     'product_id' => isset($input['product_id']) ? (int) $input['product_id'] : null,
                     'quantity' => (int) ($input['quantity'] ?? 0),
@@ -1430,14 +1714,16 @@ class StationService
         return Scan::forOrganization($organizationId)->where('client_id', $clientId)->first();
     }
 
-    private function transferAndMaybeComplete(User $user, Product $product, int $from, int $to, int $quantity): StockTransfer
+    private function transferAndMaybeComplete(User $user, Product $product, ?ProductVariant $variant, int $from, int $to, int $quantity): StockTransfer
     {
+        // A variant line moves the variant's own bins (core's transfer does
+        // the rest, as on the stock transfer screen).
         $transfer = $this->transfers->create((int) $user->organization_id, $user, [
             'from_location_id' => $from,
             'to_location_id' => $to,
             'notes' => __('Moved at the scan station'),
-            'items' => [['product_id' => $product->id, 'quantity' => $quantity]],
-        ]);
+            'items' => [['product_id' => $product->id, 'product_variant_id' => $variant?->id, 'quantity' => $quantity]],
+        ], StockTransfer::ORIGIN_STATION);
 
         if ($transfer->approval_status === StockTransfer::APPROVAL_PENDING) {
             // The goods have already moved on the floor, so approving the
@@ -1447,7 +1733,11 @@ class StationService
             return $transfer;
         }
 
-        return $this->transfers->complete($transfer, $user);
+        $transfer = $this->transfers->complete($transfer, $user);
+
+        // Review-after mode: booked now, reviewed afterwards. In this scan's
+        // transaction, so a move is never booked without its review.
+        return $this->approvals->raiseTransferReview($transfer, $user);
     }
 
     private function fillAdjustmentResult(Scan $scan, string $action, Product $product, ?ProductVariant $variant, ?int $locationId, int $quantity, StockAdjustment|StockAdjustmentRequest $result): void
@@ -1488,19 +1778,23 @@ class StationService
 
         $product = $this->productById($user, (int) $input['product_id']);
 
-        $variant = null;
-        if (! empty($input['variant_id'])) {
-            $variant = ProductVariant::withoutGlobalScopes()
-                ->where('product_id', $product->id)
-                ->whereNull('deleted_at')
-                ->find((int) $input['variant_id']);
-
-            if ($variant === null) {
-                throw StationRefusal::because('Scan a product first.');
-            }
-        }
+        $variant = empty($input['variant_id']) ? null : $this->variantById($product, (int) $input['variant_id']);
 
         return [$product, $variant];
+    }
+
+    private function variantById(Product $product, int $id): ProductVariant
+    {
+        $variant = ProductVariant::withoutGlobalScopes()
+            ->where('product_id', $product->id)
+            ->whereNull('deleted_at')
+            ->find($id);
+
+        if ($variant === null) {
+            throw StationRefusal::because('Scan a product first.');
+        }
+
+        return $variant;
     }
 
     private function productById(User $user, int $id): Product
@@ -1690,31 +1984,16 @@ class StationService
 
     /**
      * The warehouse rule for the document a session works on, the same when
-     * the session is opened and on everything done with it after:
-     * - an order or shipment must be in a warehouse the user can access, and
-     *   one with no warehouse is refused to warehouse-restricted users;
-     * - a stock audit follows core's own rule (authorizeStockAudit): a
-     *   whole-warehouse audit needs that warehouse, any other audit its
-     *   location (an audit of no warehouse or location is refused to
-     *   warehouse-restricted users).
-     * A missing document counts as one with no warehouse. A purchase order has
-     * no warehouse of its own: core checks the bin of each receipt when it
-     * books it.
+     * the session is opened and on everything done with it after; the
+     * resolver hides the same documents (WarehouseAccessService::
+     * canAccessDocument()). A purchase order has no warehouse of its own:
+     * core checks the bin of each receipt when it books it.
      *
      * @throws AuthorizationException
      */
     private function authorizeDocument(User $user, Order|Shipment|StockAudit|null $document): void
     {
-        if ($document instanceof StockAudit) {
-            $this->warehouseAccess->authorizeStockAudit($user, $document);
-
-            return;
-        }
-
-        $this->warehouseAccess->authorizeWarehouse(
-            $user,
-            $document?->warehouse_id === null ? null : (int) $document->warehouse_id,
-        );
+        $this->warehouseAccess->authorizeDocument($user, $document);
     }
 
     /**

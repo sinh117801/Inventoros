@@ -447,6 +447,7 @@
       "schedulerStale": "スケジューラーの最終実行は {date} です。メール、Webhook、再発注アラート、定期レポートが待機しています。",
       "queueBacklog": "15分以上待機しているキューのジョブ: {count}。メールとWebhookが送信されていません。",
       "failedJobs": "過去24時間に失敗したバックグラウンドジョブ: {count}。",
+      "scheduledTaskFailing": "スケジュールされたタスク {task} が失敗し続けています（最終失敗: {date}）。エラーはアプリケーションログにあります。",
       "help": "cronジョブが毎分 php artisan schedule:run を実行しているか確認してください。詳しくはcPanelガイドを参照してください。"
     },
     "description": "在庫、注文、発注の優先度の概要です。",
@@ -1762,7 +1763,7 @@
       "systemNotifications": "システム通知",
       "systemNotificationsDesc": "システムの更新やメンテナンスの通知を受け取る",
       "userActivityAlerts": "ユーザーアクティビティアラート",
-      "userActivityAlertsDesc": "ユーザーの追加、ユーザーの管理者への変更、または15分以内に5回以上のログイン失敗があった場合にメールで通知する",
+      "userActivityAlertsDesc": "ユーザーの追加、ユーザーの管理者への変更、または15分以内に5回以上のログイン失敗やサインイン中の5回のパスワード誤入力があった場合にメールで通知する",
       "savePreferences": "設定を保存",
       "userPreferences": "ユーザー設定",
       "theme": "テーマ",
@@ -1840,9 +1841,13 @@
       "never": "なし",
       "revoke": "取り消す",
       "revokeConfirm": "トークン「{name}」を取り消しますか？このトークンを使用しているものはすぐに動作しなくなります。",
+      "revokeMinted": "このトークンから作成された{count}件のトークンも取り消されます。 | このトークンから作成された{count}件のトークンも取り消されます。",
+      "mintedFrom": "「{name}」から作成",
       "empty": "APIトークンはまだありません。",
       "newTokenTitle": "新しいAPIトークン",
       "newTokenHint": "今すぐコピーしてください。セキュリティのため、表示されるのは一度だけで、後から確認することはできません。",
+      "newTokenExpires": "有効期限は{date}です。",
+      "newTokenNeverExpires": "有効期限はありません。",
       "copy": "コピー",
       "copied": "コピーしました",
       "abilitiesCount": "{count}件の権限 | {count}件の権限",
@@ -2157,6 +2162,10 @@
         "plugin_deactivated": "プラグインを無効化",
         "plugin_deleted": "プラグインを削除",
         "auth_password_check_failed": "本人確認でパスワードが正しくありませんでした",
+        "auth_password_check_locked": "誤ったパスワードにより本人確認がロックされました",
+        "auth_sign_in_unlocked": "サインイン制限を解除",
+        "two_factor_unlocked": "二要素認証のロックを解除",
+        "portal_sign_in_unlocked": "顧客ポータルのサインイン制限を解除",
         "user_password_changed": "パスワードを変更",
         "user_email_changed": "サインイン用メールアドレスを変更",
         "update_started": "アップデートを開始",
@@ -2171,8 +2180,11 @@
         "webhook_deleted": "Webhookを削除",
         "settings_shipping_changed": "配送設定を変更",
         "settings_exchange_rates_changed": "為替レート設定を変更",
+        "queue_failed_job_retried": "失敗したジョブを再試行",
+        "queue_failed_job_deleted": "失敗したジョブを削除",
         "serial_unreadable": "シリアル番号なしで検証（読み取り不可）",
-        "serial_unreadable_undone": "シリアルなしの検証を取り消し"
+        "serial_unreadable_undone": "シリアルなしの検証を取り消し",
+        "serial_unreadable_resolved": "シリアル番号なしで検証したユニットのシリアル番号を記録"
       },
       "subjects": {
         "Customer": "顧客",
@@ -2241,7 +2253,11 @@
         "roles_added": "追加されたロール",
         "roles_removed": "削除されたロール",
         "warehouses_added": "追加された倉庫",
-        "warehouses_removed": "削除された倉庫"
+        "warehouses_removed": "削除された倉庫",
+        "actor_email": "実行者のメールアドレス",
+        "actor_name": "実行者の名前",
+        "os_user": "OSユーザー",
+        "host": "ホスト"
       }
     },
     "update": {
@@ -2312,7 +2328,19 @@
       "confirmRecoverUpdate": "今すぐ回復しますか? 更新前に作成したバックアップ (ファイルとデータベース) が復元されます。{started} 以降に入力された内容はすべて失われます。",
       "confirmRecoverRestore": "今すぐ回復しますか? {file} (ファイルとデータベース) がもう一度復元されます。",
       "confirmRecoverUp": "今すぐ回復しますか? まだファイルは変更されていないか、処理は完了していたため、サイトのメンテナンスモードを解除するだけです。",
-      "confirmDeleteRecordedBackup": "{file} は、完了していない更新または復元の回復に必要なバックアップです。これがないと「回復」でサイトを元に戻せません。それでも削除しますか?"
+      "confirmDeleteRecordedBackup": "{file} は、完了していない更新または復元の回復に必要なバックアップです。これがないと「回復」でサイトを元に戻せません。それでも削除しますか?",
+      "schedulerPhp": "スケジューラーの PHP: {version}",
+      "schedulerPhpUnknown": "スケジューラーの PHP: まだ不明です (スケジューラーが実行されていません)",
+      "webPhp": "Web サーバーの PHP: {version}",
+      "phpMismatch": "スケジューラーは PHP {scheduler}、Web サーバーは PHP {web} を使用しています。cron エントリーを同じ PHP バージョンに合わせてください。スケジューラーはそのバージョンで定期タスクを実行します。",
+      "handedOff": "スケジューラーが 1 分以内に更新を開始します。このページで進行を確認できます。閉じても構いません。",
+      "runningInRequest": "スケジューラーが 3 分以内に更新を開始しなかったため、このリクエストで実行しています。",
+      "phpMismatchUpdates": "一致するまで、更新はスケジューラーではなくブラウザーのリクエストで実行されます。",
+      "waitingTitle": "更新がスケジューラーを待っています",
+      "waitingBody": "{name} が更新をスケジューラーに渡しました。通常は 1 分以内に開始されます。{minutes} 分たっても開始されない場合は、取り下げてから更新をもう一度インストールしてください。",
+      "withdraw": "取り下げ",
+      "withdrawing": "取り下げています...",
+      "withdrawFailed": "更新を取り下げられませんでした。"
     },
     "createRole": "ロールを作成",
     "createUser": "ユーザーを作成",
@@ -2759,6 +2787,7 @@
       "databaseInstalled": "データベースをインストールしました。",
       "unfinishedInstall": "データベースには、完了しなかった以前のインストールのものと思われるテーブルがすでにあり、その上へのインストールに失敗しました: {error}",
       "adminCreated": "管理者アカウントを作成しました。",
+      "envNotWritten": "管理者アカウントは作成されましたが、.env ファイルを更新できませんでした: {error}。.env で SESSION_DRIVER、CACHE_STORE、QUEUE_CONNECTION を database、APP_ENV を production、APP_DEBUG を false、INVENTOROS_INSTALLED を true に設定してから、サインインしてください。",
       "locked": "先にセットアップトークンでインストーラーのロックを解除してください。",
       "invalidToken": "セットアップトークンが正しくありません。",
       "unlocked": "インストーラーのロックを解除しました。"
@@ -3735,7 +3764,12 @@
       "needed": "続行するには承認が必要です。準備ができたら申請してください。",
       "pending": "承認者の対応を待っています。それまでは変更や送信はできません。",
       "approved": "{name}が承認しました。",
-      "rejected": "{name}が却下しました。"
+      "rejected": "{name}が却下しました。",
+      "review": {
+        "pending": "スキャンステーションで計上済みで、確認待ちです。却下すると2件目の移動で商品が元に戻ります。",
+        "approved": "{name} が確認済みにしました。",
+        "rejected": "{name} が却下し、移動 {transfer} で元に戻しました。"
+      }
     },
     "settings": {
       "orders": "販売注文は出荷前に承認が必要",
@@ -3756,8 +3790,30 @@
       "stockTransfers": "在庫移動は出荷前に承認が必要",
       "stockTransfersHelp": "新しい移動は、輸送中または完了にする前に承認を待ちます。",
       "adminsSelfApprove": "管理者は自分の申請を承認できる",
-      "adminsSelfApproveHelp": "他のユーザーは自分が出した申請を承認できません。オフにすると管理者にも同じルールが適用されます。"
-    }
+      "adminsSelfApproveHelp": "他のユーザーは自分が出した申請を承認できません。オフにすると管理者にも同じルールが適用されます。",
+      "stationMoves": "スキャンステーションでの移動",
+      "transfersBefore": "計上する前に承認する",
+      "transfersBeforeHelp": "スキャンステーションでの移動は、他の移動と同じく承認を待ち、承認されたときに計上されます。",
+      "transfersReviewAfter": "移動の後で確認する (スキャンステーションでの移動のみ)",
+      "transfersReviewAfterHelp": "スキャンステーションでの移動はすぐに計上され、確認待ちになります。確認済みにするとそのまま残り、却下すると2件目の移動で商品が元に戻ります。それ以外の場所で作成した移動は、引き続き承認を待ちます。"
+    },
+    "kind": {
+      "review": "確認"
+    },
+    "reviewHint": "スキャンステーションで計上済みです。確認済みにするか、却下して商品を元に戻してください。",
+    "reviewStatus": {
+      "pending": "確認待ち",
+      "approved": "確認済み",
+      "rejected": "却下して戻し済み"
+    },
+    "reviewDecided": {
+      "approved": "{name} が確認済みにしました",
+      "rejected": "{name} が却下し、移動 {transfer} で元に戻しました"
+    },
+    "acknowledge": "確認済みにする",
+    "rejectAndReverse": "却下して戻す",
+    "confirmAcknowledge": "確認済みにする",
+    "confirmRejectAndReverse": "却下して商品を元に戻す"
   },
   "cycleCounts": {
     "title": "循環棚卸しのスケジュール",
@@ -3927,6 +3983,9 @@
       "reasonPlaceholder": "返品または交換の理由...",
       "notesOptional": "メモ（任意）",
       "notesPlaceholder": "追加メモ...",
+      "notesVisibleHint": "ポータルでお客様に表示されます。",
+      "internalNotes": "社内メモ（任意）",
+      "internalNotesHint": "スタッフのみが閲覧できます。",
       "selectItems": "返品する商品を選択",
       "ordered": "注文数: {count}",
       "alreadyReturned": "（{count}件は返品済み）",
@@ -3965,6 +4024,9 @@
       "rejectWarning": "却下するとこの返品は終了します。この操作は元に戻せません。",
       "rejectReason": "却下の理由",
       "rejectPlaceholder": "この返品を却下する理由は何ですか？",
+      "customerNotes": "お客様に表示されるメモ",
+      "internalNotes": "社内メモ（スタッフ専用）",
+      "rejectReasonHint": "この理由はポータルでお客様に表示されます。",
       "rejecting": "却下中..."
     }
   },
@@ -4163,6 +4225,8 @@
       "resend": "招待を再送信",
       "revoke": "アクセスを取り消す",
       "confirmRevoke": "{email}のポータルへのアクセスを取り消しますか？ログアウトされ、再度招待されない限りログインできなくなります。",
+      "unlock": "ログイン制限を解除",
+      "signInLimited": "誤ったパスワードが多すぎるため、ログインを一時停止しています。以前ログインしたブラウザーは引き続き使えます。",
       "empty": "ポータルの連絡先はまだありません。",
       "lastLogin": "最終ログイン {date}",
       "invited": "招待日 {date}",
@@ -4283,7 +4347,9 @@
       "confirmCancel": "この移動をキャンセルしてもよろしいですか？",
       "prepareTransfer": "在庫を準備",
       "shipTransfer": "移動を出荷",
-      "receiveTransfer": "移動を入荷"
+      "receiveTransfer": "移動を入荷",
+      "reviewBanner": "この移動はスキャンステーションで実施時に計上され、後から確認されます。",
+      "openReversal": "移動 {transfer} を開く"
     }
   },
   "tax": {
@@ -4606,7 +4672,12 @@
       "otherShipment": "{shipment} にピッキング済み",
       "batchSurplus": "記録より多い(スキャン {scanned}、記録 {recorded})",
       "documentChanged": "確認の開始後にこの書類が変更されました。結果は現在の内容と比較しています。",
-      "rescan": "これらのユニットを取り消して再スキャンしてください"
+      "rescan": "これらのユニットを取り消して再スキャンしてください",
+      "recordSerials": "スキャンしたシリアル番号を記録",
+      "freeSerial": "未割り当て、記録可能",
+      "recordedSerial": "{replaced} の代わりに {serial} を記録しました",
+      "recordedSerialAssigned": "{serial} を記録しました",
+      "notRecorded": "これらのシリアル番号は記録できません。スキャンを取り消すか、「完了」を押して記録せずに終了してください。"
     },
     "workflows": {
       "receive": "入荷",
@@ -4715,7 +4786,37 @@
       "actions": "操作",
       "cancelSession": "セッションをキャンセル",
       "cancelConfirm": "{user} が開始した{workflow}セッションをキャンセルしますか？すでに適用された変更はそのまま残ります。",
-      "cancelFailed": "セッションをキャンセルできませんでした。"
+      "cancelFailed": "セッションをキャンセルできませんでした。",
+      "recordSerial": "シリアル番号を記録",
+      "serialNumber": "シリアル番号"
+    },
+    "settings": {
+      "tab": "スキャンステーション",
+      "title": "スキャンステーション",
+      "description": "注文と出荷を検証する際にスキャンステーションが変更できる内容です。",
+      "verifySerialSubstitution": "検証でスキャンした空きシリアル番号を記録",
+      "verifySerialSubstitutionHelp": "オンにすると、検証でスキャンしたシリアル番号が注文に割り当てられていなくても空いていれば、「完了」時の「スキャンしたシリアル番号を記録」で注文明細に記録できます。スキャンされなかった割り当て済みシリアル番号と置き換えます。商品の編集権限が必要です。"
     }
+  },
+  "failedJobs": {
+    "title": "失敗したジョブ",
+    "hubDescription": "失敗したバックグラウンドジョブを再試行または削除します。",
+    "description": "インストール全体で失敗したバックグラウンドジョブです。",
+    "view": "失敗したジョブを表示",
+    "retention": "失敗したジョブは{days}日後に削除されます。",
+    "unsupported": "このインストールは失敗したジョブをデータベースに保存していません。再試行するには、サーバーで次を実行してください:",
+    "job": "ジョブ",
+    "unknownJob": "不明なジョブ",
+    "queue": "キュー",
+    "failedAt": "失敗日時",
+    "error": "エラー",
+    "retry": "再試行",
+    "retryAll": "すべて再試行",
+    "cannotRetry": "再試行できません: クラスが存在しません。",
+    "importAgain": "再試行できません: 失敗したインポートはアップロードされたファイルを削除します。ファイルをもう一度インポートしてください。",
+    "confirmRetryAll": "再試行できる失敗ジョブをすべて再試行しますか?",
+    "confirmDelete": "この失敗ジョブを削除しますか? 削除後は再試行できません。",
+    "emptyTitle": "失敗したジョブはありません",
+    "emptyDescription": "失敗したジョブはここに表示されます。"
   }
 }

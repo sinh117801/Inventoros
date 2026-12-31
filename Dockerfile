@@ -14,13 +14,17 @@
 # Run:    docker compose -f docker-compose.prod.yml up -d
 # Docs:   docs/site/sections/installation-docker.md
 
+# PHP_VERSION names the PHP of the base image below and must match its tag.
+# The base is pinned by digest, written out because Dependabot cannot follow
+# an ARG in FROM; Dependabot (.github/dependabot.yml) bumps the digest. To
+# move to another PHP minor, change both the tag and the digest here.
 ARG PHP_VERSION=8.4
 ARG NODE_VERSION=22
 
 ############################################
 # PHP base: runtime extensions + DB clients
 ############################################
-FROM dunglas/frankenphp:1-php${PHP_VERSION} AS base
+FROM dunglas/frankenphp:1-php8.4@sha256:51d70a261599592f30930de11aff2621e81853121349b7a0becea105ed46052f AS base
 
 # pdo_* for MySQL/PostgreSQL/SQLite, plus what the app and its packages use.
 # The mysql/postgresql clients let the in-app backup use mysqldump/pg_dump;
@@ -148,7 +152,10 @@ VOLUME ["/app/storage"]
 EXPOSE 8080
 
 # Probes /up wherever SERVER_NAME makes Caddy listen (docker/healthcheck.sh).
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=5 \
+# Migrations run before the web server starts (RUN_MIGRATIONS). Failed probes
+# in the start period do not count and the first passing probe marks the
+# container healthy, so a slow migration on a large database gets ten minutes.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=600s --retries=5 \
     CMD ["inventoros-healthcheck"]
 
 ENTRYPOINT ["inventoros-entrypoint"]

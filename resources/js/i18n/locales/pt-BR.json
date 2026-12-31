@@ -447,6 +447,7 @@
       "schedulerStale": "O agendador foi executado pela última vez em {date}. E-mails, webhooks, alertas de reposição e relatórios agendados estão aguardando.",
       "queueBacklog": "Tarefas na fila aguardando há mais de 15 minutos: {count}. E-mails e webhooks não estão sendo enviados.",
       "failedJobs": "Tarefas em segundo plano que falharam nas últimas 24 horas: {count}.",
+      "scheduledTaskFailing": "A tarefa agendada {task} continua falhando; a última falha foi em {date}. O log da aplicação contém o erro.",
       "help": "Verifique se o cron executa php artisan schedule:run a cada minuto. Consulte o guia do cPanel para detalhes."
     },
     "description": "Visão geral do estoque, dos pedidos e das prioridades de reposição.",
@@ -1762,7 +1763,7 @@
       "systemNotifications": "Notificações do Sistema",
       "systemNotificationsDesc": "Ser notificado sobre atualizações e manutenções do sistema",
       "userActivityAlerts": "Alertas de Atividade de Usuários",
-      "userActivityAlertsDesc": "Enviar e-mail quando um usuário for adicionado, um usuário se tornar administrador ou uma conta tiver 5 ou mais falhas de login em 15 minutos",
+      "userActivityAlertsDesc": "Enviar e-mail quando um usuário for adicionado, um usuário se tornar administrador ou uma conta tiver, em 15 minutos, 5 ou mais falhas de login ou 5 senhas incorretas com a sessão conectada",
       "savePreferences": "Salvar Preferências",
       "userPreferences": "Preferências do Usuário",
       "theme": "Tema",
@@ -1840,9 +1841,13 @@
       "never": "Nunca",
       "revoke": "Revogar",
       "revokeConfirm": "Revogar o token \"{name}\"? Tudo que o utiliza deixará de funcionar imediatamente.",
+      "revokeMinted": "{count} token criado a partir dele também será revogado. | {count} tokens criados a partir dele também serão revogados.",
+      "mintedFrom": "Criado a partir de \"{name}\"",
       "empty": "Você ainda não tem tokens de API.",
       "newTokenTitle": "Seu novo token de API",
       "newTokenHint": "Copie-o agora. Por segurança, ele é exibido apenas uma vez e não pode ser recuperado depois.",
+      "newTokenExpires": "Ele expira em {date}.",
+      "newTokenNeverExpires": "Ele nunca expira.",
       "copy": "Copiar",
       "copied": "Copiado",
       "abilitiesCount": "{count} permissão | {count} permissões",
@@ -2157,6 +2162,10 @@
         "plugin_deactivated": "Plugin desativado",
         "plugin_deleted": "Plugin excluído",
         "auth_password_check_failed": "Senha incorreta ao confirmar a identidade",
+        "auth_password_check_locked": "Confirmação de identidade bloqueada após senhas incorretas",
+        "auth_sign_in_unlocked": "Limite de login removido",
+        "two_factor_unlocked": "Bloqueio de dois fatores removido",
+        "portal_sign_in_unlocked": "Limite de login do portal do cliente removido",
         "user_password_changed": "Senha alterada",
         "user_email_changed": "E-mail de login alterado",
         "update_started": "Atualização iniciada",
@@ -2171,8 +2180,11 @@
         "webhook_deleted": "Webhook excluído",
         "settings_shipping_changed": "Configurações de envio alteradas",
         "settings_exchange_rates_changed": "Configurações de taxas de câmbio alteradas",
+        "queue_failed_job_retried": "Tarefa com falha repetida",
+        "queue_failed_job_deleted": "Tarefa com falha excluída",
         "serial_unreadable": "Verificado sem número de série (ilegível)",
-        "serial_unreadable_undone": "Verificação sem número de série desfeita"
+        "serial_unreadable_undone": "Verificação sem número de série desfeita",
+        "serial_unreadable_resolved": "Número de série registrado para uma unidade verificada sem ele"
       },
       "subjects": {
         "Customer": "Cliente",
@@ -2241,7 +2253,11 @@
         "roles_added": "Funções adicionadas",
         "roles_removed": "Funções removidas",
         "warehouses_added": "Depósitos adicionados",
-        "warehouses_removed": "Depósitos removidos"
+        "warehouses_removed": "Depósitos removidos",
+        "actor_email": "E-mail do autor",
+        "actor_name": "Nome do autor",
+        "os_user": "Usuário do sistema operacional",
+        "host": "Host"
       }
     },
     "update": {
@@ -2312,7 +2328,19 @@
       "confirmRecoverUpdate": "Recuperar agora? Isso restaura o backup feito antes da atualização, arquivos e banco de dados. Tudo o que foi inserido desde {started} será perdido.",
       "confirmRecoverRestore": "Recuperar agora? Isso restaura {file} novamente, arquivos e banco de dados.",
       "confirmRecoverUp": "Recuperar agora? Nenhum arquivo havia sido alterado, ou o processo já tinha terminado, então isso apenas tira o site do modo de manutenção.",
-      "confirmDeleteRecordedBackup": "{file} é o backup de que a atualização ou restauração não concluída precisa para a recuperação. Sem ele, Recuperar não consegue restaurar o site. Excluir mesmo assim?"
+      "confirmDeleteRecordedBackup": "{file} é o backup de que a atualização ou restauração não concluída precisa para a recuperação. Sem ele, Recuperar não consegue restaurar o site. Excluir mesmo assim?",
+      "schedulerPhp": "PHP do agendador: {version}",
+      "schedulerPhpUnknown": "PHP do agendador: ainda desconhecido (o agendador ainda não foi executado)",
+      "webPhp": "PHP do servidor web: {version}",
+      "phpMismatch": "O agendador usa o PHP {scheduler} e o servidor web o PHP {web}. Aponte a entrada do cron para a mesma versão do PHP: o agendador executa as tarefas agendadas com ela.",
+      "handedOff": "O agendador inicia a atualização em até um minuto. Esta página a acompanha; você pode fechá-la.",
+      "runningInRequest": "O agendador não iniciou a atualização em 3 minutos, então ela agora é executada nesta requisição.",
+      "phpMismatchUpdates": "Enquanto forem diferentes, as atualizações são executadas na requisição do navegador em vez do agendador.",
+      "waitingTitle": "Uma atualização aguarda o agendador",
+      "waitingBody": "{name} entregou uma atualização ao agendador, que deve iniciá-la em até um minuto. Se ela não começar após {minutes} minutos, retire-a e instale a atualização novamente.",
+      "withdraw": "Retirar",
+      "withdrawing": "Retirando...",
+      "withdrawFailed": "Não foi possível retirar a atualização."
     },
     "createRole": "Criar Função",
     "createUser": "Criar Usuário",
@@ -2759,6 +2787,7 @@
       "databaseInstalled": "Banco de dados instalado.",
       "unfinishedInstall": "O banco de dados já tem tabelas, provavelmente de uma instalação anterior que não terminou, e a instalação sobre elas falhou: {error}",
       "adminCreated": "Conta de administrador criada.",
+      "envNotWritten": "A conta de administrador foi criada, mas não foi possível atualizar o arquivo .env: {error}. No .env, defina SESSION_DRIVER, CACHE_STORE e QUEUE_CONNECTION como database, APP_ENV como production, APP_DEBUG como false e INVENTOROS_INSTALLED como true e depois entre.",
       "locked": "Primeiro desbloqueie o instalador com o token de configuração.",
       "invalidToken": "Esse token de configuração não está correto.",
       "unlocked": "Instalador desbloqueado."
@@ -3735,7 +3764,12 @@
       "needed": "Isto precisa de aprovação antes de prosseguir. Envie quando estiver pronto.",
       "pending": "Aguardando um aprovador. Até lá, não pode ser alterado nem enviado.",
       "approved": "Aprovado por {name}.",
-      "rejected": "Rejeitado por {name}."
+      "rejected": "Rejeitado por {name}.",
+      "review": {
+        "pending": "Registrado na estação de leitura e aguardando revisão. Rejeitar devolve a mercadoria com uma segunda transferência.",
+        "approved": "Confirmado por {name}.",
+        "rejected": "Rejeitado por {name} e estornado pela transferência {transfer}."
+      }
     },
     "settings": {
       "orders": "Pedidos de venda precisam de aprovação antes do envio",
@@ -3756,8 +3790,30 @@
       "stockTransfers": "Transferências de estoque precisam de aprovação antes do envio",
       "stockTransfersHelp": "Novas transferências aguardam aprovação antes de poderem ser marcadas como em trânsito ou concluídas.",
       "adminsSelfApprove": "Administradores podem aprovar as próprias solicitações",
-      "adminsSelfApproveHelp": "Ninguém mais pode aprovar uma solicitação que fez. Desative para aplicar a mesma regra aos administradores."
-    }
+      "adminsSelfApproveHelp": "Ninguém mais pode aprovar uma solicitação que fez. Desative para aplicar a mesma regra aos administradores.",
+      "stationMoves": "Movimentações da estação de leitura",
+      "transfersBefore": "Aprovar antes de registrar a movimentação",
+      "transfersBeforeHelp": "Uma movimentação feita na estação de leitura aguarda aprovação como qualquer outra transferência e é registrada quando aprovada.",
+      "transfersReviewAfter": "Revisar depois da movimentação (somente movimentações da estação de leitura)",
+      "transfersReviewAfterHelp": "Uma movimentação feita na estação de leitura é registrada na hora e enviada para revisão. Confirmar a mantém; rejeitar devolve a mercadoria com uma segunda transferência. Transferências feitas em qualquer outro lugar continuam aguardando aprovação."
+    },
+    "kind": {
+      "review": "Revisão"
+    },
+    "reviewHint": "Registrado na estação de leitura. Confirme, ou rejeite para devolver a mercadoria.",
+    "reviewStatus": {
+      "pending": "Aguardando revisão",
+      "approved": "Confirmado",
+      "rejected": "Rejeitado e estornado"
+    },
+    "reviewDecided": {
+      "approved": "Confirmado por {name}",
+      "rejected": "Rejeitado por {name} e estornado pela transferência {transfer}"
+    },
+    "acknowledge": "Confirmar",
+    "rejectAndReverse": "Rejeitar e estornar",
+    "confirmAcknowledge": "Enviar confirmação",
+    "confirmRejectAndReverse": "Rejeitar e devolver a mercadoria"
   },
   "cycleCounts": {
     "title": "Agendamentos de contagem cíclica",
@@ -3927,6 +3983,9 @@
       "reasonPlaceholder": "Motivo da devolução ou troca...",
       "notesOptional": "Observações (opcional)",
       "notesPlaceholder": "Observações adicionais...",
+      "notesVisibleHint": "Exibido ao cliente no portal.",
+      "internalNotes": "Notas internas (opcional)",
+      "internalNotesHint": "Somente a equipe pode vê-las.",
       "selectItems": "Selecione os Itens a Devolver",
       "ordered": "Pedido: {count}",
       "alreadyReturned": "({count} já devolvido(s))",
@@ -3965,6 +4024,9 @@
       "rejectWarning": "Rejeitar encerra esta devolução. Isso não pode ser desfeito.",
       "rejectReason": "Motivo da rejeição",
       "rejectPlaceholder": "Por que esta devolução está sendo rejeitada?",
+      "customerNotes": "Notas visíveis para o cliente",
+      "internalNotes": "Notas internas (somente equipe)",
+      "rejectReasonHint": "O cliente vê este motivo no portal.",
       "rejecting": "Rejeitando..."
     }
   },
@@ -4163,6 +4225,8 @@
       "resend": "Reenviar convite",
       "revoke": "Revogar acesso",
       "confirmRevoke": "Revogar o acesso ao portal de {email}? A sessão será encerrada e não será possível entrar novamente sem um novo convite.",
+      "unlock": "Remover limite de login",
+      "signInLimited": "Login pausado após muitas senhas incorretas. Navegadores que já fizeram login continuam funcionando.",
       "empty": "Nenhum contato no portal ainda.",
       "lastLogin": "Último acesso em {date}",
       "invited": "Convidado em {date}",
@@ -4283,7 +4347,9 @@
       "confirmCancel": "Tem certeza de que deseja cancelar esta transferência?",
       "prepareTransfer": "Preparar estoque",
       "shipTransfer": "Enviar transferência",
-      "receiveTransfer": "Receber transferência"
+      "receiveTransfer": "Receber transferência",
+      "reviewBanner": "Esta movimentação foi registrada na estação de leitura no momento em que aconteceu e é revisada depois.",
+      "openReversal": "Abrir a transferência {transfer}"
     }
   },
   "tax": {
@@ -4606,7 +4672,12 @@
       "otherShipment": "Separado em {shipment}",
       "batchSurplus": "Mais do que o registrado ({scanned} escaneados, {recorded} registrados)",
       "documentChanged": "Este documento mudou depois que a conferência começou. O resultado compara com a versão atual.",
-      "rescan": "Desfaça e escaneie de novo estas unidades"
+      "rescan": "Desfaça e escaneie de novo estas unidades",
+      "recordSerials": "Registrar números de série escaneados",
+      "freeSerial": "Não atribuído, pode ser registrado",
+      "recordedSerial": "{serial} registrado no lugar de {replaced}",
+      "recordedSerialAssigned": "{serial} registrado",
+      "notRecorded": "Estes números de série não podem ser registrados. Desfaça as leituras ou pressione Concluído para terminar sem registrar."
     },
     "workflows": {
       "receive": "Receber",
@@ -4715,7 +4786,37 @@
       "actions": "Ações",
       "cancelSession": "Cancelar sessão",
       "cancelConfirm": "Cancelar a sessão de {workflow} iniciada por {user}? As mudanças já aplicadas continuam como estão.",
-      "cancelFailed": "Não foi possível cancelar a sessão."
+      "cancelFailed": "Não foi possível cancelar a sessão.",
+      "recordSerial": "Registrar número de série",
+      "serialNumber": "Número de série"
+    },
+    "settings": {
+      "tab": "Estação de leitura",
+      "title": "Estação de leitura",
+      "description": "O que a estação de leitura pode alterar enquanto verifica pedidos e envios.",
+      "verifySerialSubstitution": "Registrar números de série livres escaneados na verificação",
+      "verifySerialSubstitutionHelp": "Quando ativado, um número de série escaneado na verificação que o pedido não tem, mas que está livre, pode ser registrado na linha do pedido com Registrar números de série escaneados em Concluído. Ele substitui um número de série atribuído que não foi escaneado. Exige permissão para editar produtos."
     }
+  },
+  "failedJobs": {
+    "title": "Tarefas com falha",
+    "hubDescription": "Tente novamente ou exclua tarefas em segundo plano que falharam.",
+    "description": "Tarefas em segundo plano que falharam, de toda a instalação.",
+    "view": "Ver tarefas com falha",
+    "retention": "Tarefas com falha são excluídas após {days} dias.",
+    "unsupported": "Esta instalação não guarda tarefas com falha no banco de dados. Para tentar novamente, execute no servidor:",
+    "job": "Tarefa",
+    "unknownJob": "Tarefa desconhecida",
+    "queue": "Fila",
+    "failedAt": "Falhou em",
+    "error": "Erro",
+    "retry": "Tentar novamente",
+    "retryAll": "Tentar todas novamente",
+    "cannotRetry": "Não é possível tentar novamente: a classe não existe mais.",
+    "importAgain": "Não é possível tentar novamente: uma importação com falha exclui o arquivo enviado. Importe o arquivo novamente.",
+    "confirmRetryAll": "Tentar novamente todas as tarefas com falha que permitirem?",
+    "confirmDelete": "Excluir esta tarefa com falha? Depois não será possível tentá-la novamente.",
+    "emptyTitle": "Nenhuma tarefa com falha",
+    "emptyDescription": "As tarefas que falharem aparecerão aqui."
   }
 }

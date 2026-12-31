@@ -29,7 +29,36 @@ permissions:
 # write token; it runs no project dependencies and only first-party actions
 # plus the release action, and checks the package again before signing it.
 jobs:
+  # Nothing is published until the commit has passed the tests: waits for
+  # the check runs in .github/release-required-checks.txt (from tests.yml
+  # and e2e.yml) and fails if one fails, or after 30 minutes if one is
+  # missing or unfinished. Runs only when sign-and-release would.
+  release-gate:
+    name: release gate
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && github.event.inputs.version != 'dev')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      checks: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Wait for the required checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: bash .github/scripts/wait-for-checks.sh .github/release-required-checks.txt
+
+  # Pull requests and dev builds skip the gate and build at once.
   build:
+    needs: release-gate
+    if: ${{ !cancelled() && (needs.release-gate.result == 'success' || needs.release-gate.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -59,6 +88,7 @@ jobs:
       # drop the MCP server from the release ZIP.
       - name: Verify the MCP server ships without dev dependencies
         run: |
+          # shellcheck disable=SC2016 # PHP code: the $ are PHP variables
           php -r 'require "vendor/autoload.php"; foreach (["Laravel\\Mcp\\Server", "Laravel\\Mcp\\Facades\\Mcp", "App\\Mcp\\Servers\\InventorosServer"] as $c) { if (! class_exists($c)) { fwrite(STDERR, "$c is missing from the --no-dev install\n"); exit(1); } } echo "MCP server classes present\n";'
 
       - name: Install NPM dependencies
@@ -78,14 +108,14 @@ jobs:
           REQUESTED_VERSION: ${{ github.event.inputs.version }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" == "tag" ]]; then
-            echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
-            echo "tag_name=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+            echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+            echo "tag_name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
           elif [[ -n "$REQUESTED_VERSION" && "$REQUESTED_VERSION" != "dev" ]]; then
-            echo "version=$REQUESTED_VERSION" >> $GITHUB_OUTPUT
-            echo "tag_name=v$REQUESTED_VERSION" >> $GITHUB_OUTPUT
+            echo "version=$REQUESTED_VERSION" >> "$GITHUB_OUTPUT"
+            echo "tag_name=v$REQUESTED_VERSION" >> "$GITHUB_OUTPUT"
           else
-            echo "version=dev-$(date +%Y%m%d%H%M%S)" >> $GITHUB_OUTPUT
-            echo "tag_name=dev" >> $GITHUB_OUTPUT
+            echo "version=dev-$(date +%Y%m%d%H%M%S)" >> "$GITHUB_OUTPUT"
+            echo "tag_name=dev" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Check the planned source version has release notes
@@ -198,6 +228,7 @@ jobs:
       # in this job. The verifier needs only ZipArchive and libsodium.
       - name: Check the signing toolchain
         run: |
+          # shellcheck disable=SC2016 # PHP code: the $ are PHP variables
           php -r 'foreach (["zip", "sodium"] as $e) { if (! extension_loaded($e)) { fwrite(STDERR, "PHP extension $e is not available\n"); exit(1); } } echo PHP_VERSION, "\n";'
 
       - name: Verify the package before signing
@@ -241,6 +272,7 @@ jobs:
           # into <zip>.sig — the format App\Support\ReleaseSignatureVerifier
           # expects. Done with raw libsodium (no Laravel boot needed in CI).
           # The key must match the public key in this checkout's .env.example.
+          # shellcheck disable=SC2016 # PHP code: the $ are PHP variables
           php -r '$s = base64_decode(trim(getenv("INVENTOROS_UPDATE_SECRET_KEY")), true); if ($s === false || strlen($s) !== SODIUM_CRYPTO_SIGN_SECRETKEYBYTES) { fwrite(STDERR, "Invalid INVENTOROS_UPDATE_SECRET_KEY\n"); exit(1); } preg_match("/^INVENTOROS_UPDATE_PUBLIC_KEY=(.+)$/m", file_get_contents(".env.example"), $m); $p = base64_decode(trim($m[1] ?? ""), true); if ($p !== sodium_crypto_sign_publickey_from_secretkey($s)) { fwrite(STDERR, "Signing key does not match the public key shipped to users\n"); exit(1); } $f = getenv("RELEASE_ZIP"); $sig = sodium_crypto_sign_detached(file_get_contents($f), $s); file_put_contents($f . ".sig", base64_encode($sig));'
           echo "Signed $(basename "$RELEASE_ZIP") -> $(basename "$RELEASE_ZIP").sig"
           # Only the core package is signed with the update key. The example
@@ -261,7 +293,7 @@ jobs:
           overwrite: true
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ steps.version.outputs.tag_name }}
           target_commitish: ${{ github.sha }}

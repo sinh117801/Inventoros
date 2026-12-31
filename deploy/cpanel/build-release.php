@@ -5,6 +5,7 @@
  *
  *   php deploy/cpanel/build-release.php --version=2.0.0 [--out=dist]
  *   php deploy/cpanel/build-release.php --verify=dist/inventoros-cpanel-2.0.0.zip [--version=2.0.0]
+ *   php deploy/cpanel/build-release.php --php-range
  *
  * Run from the repository root after `composer install --no-dev` and
  * `npm run build`. The package holds:
@@ -34,7 +35,7 @@ const EXCLUDE_TOP = [
     'public', 'storage', 'dist', 'cpanel-release', 'playwright-report',
     'blob-report', 'test-results',
     'Dockerfile',
-    'phpunit.xml', 'phpunit.mysql.xml', 'phpunit.pgsql.xml', 'playwright.config.ts',
+    'phpunit.xml', 'phpunit.mysql.xml', 'phpunit.pgsql.xml', 'phpstan.neon', 'phpstan-baseline.neon', 'playwright.config.ts',
     'auth.json', 'todo.txt', 'Homestead.json', 'Homestead.yaml',
     'jsconfig.json', 'postcss.config.js', 'tailwind.config.js', 'vite.config.js',
     'package.json', 'package-lock.json',
@@ -63,7 +64,7 @@ const FORBIDDEN = [
     '#(^|/)node_modules/#' => 'node_modules',
     '#(^|/)\.git/#' => '.git directory',
     '#^inventoros/\.github/#' => '.github directory',
-    '#^inventoros/(phpunit[^/]*\.xml|playwright(?:\.[^/]+)?\.config\.[jt]s|Dockerfile|docker-compose[^/]*\.ya?ml|\.dockerignore|auth\.json|\.phpunit\.result\.cache|todo\.txt|\.phpactor\.json|CLAUDE\.md|AGENTS\.md|package(-lock)?\.json|vite\.config\.js)$#' => 'dev file',
+    '#^inventoros/(phpunit[^/]*\.xml|phpstan[^/]*\.neon|playwright(?:\.[^/]+)?\.config\.[jt]s|Dockerfile|docker-compose[^/]*\.ya?ml|\.dockerignore|auth\.json|\.phpunit\.result\.cache|todo\.txt|\.phpactor\.json|CLAUDE\.md|AGENTS\.md|package(-lock)?\.json|vite\.config\.js)$#' => 'dev file',
     '#^inventoros/bootstrap/cache/(?!\.gitkeep$)#' => 'compiled bootstrap cache',
     '#^inventoros/database/seeders/(?:[^/]+/)*(E2E[^/]*Seeder|ScreenshotSeeder|ReadmeDemoSeeder|DemoDataSeeder)\.php$#' => 'test, screenshot or demo seeder',
     '#^public_html/(hot|storage|plugin-assets)(/|$)#' => 'web root runtime state',
@@ -110,9 +111,12 @@ function minimumPhp(string $root): string
 }
 
 /**
- * The newest PHP minor every locked package accepts (e.g. "8.4" when a
- * package requires "<8.5.0"), or null when nothing caps it. Override with
- * INVENTOROS_MAX_PHP=X.Y, or INVENTOROS_MAX_PHP=none for no ceiling.
+ * The newest PHP minor this release supports: the minor below the
+ * installer's InstallerController::PHP_MAX_EXCLUSIVE (the newest PHP CI
+ * tests), or below the lowest upper bound a locked package sets (e.g. "8.4"
+ * when a package requires "<8.5.0"), whichever is lower; null when nothing
+ * caps it. Override with INVENTOROS_MAX_PHP=X.Y, or INVENTOROS_MAX_PHP=none
+ * for no ceiling.
  */
 function maximumPhp(string $root): ?string
 {
@@ -121,8 +125,17 @@ function maximumPhp(string $root): ?string
         return strtolower($override) === 'none' ? null : $override;
     }
 
-    $lock = json_decode((string) @file_get_contents($root.'/composer.lock'), true);
     $ceiling = null;
+
+    $installer = (string) @file_get_contents($root.'/app/Http/Controllers/Install/InstallerController.php');
+    if (! preg_match('/const\s+PHP_MAX_EXCLUSIVE\s*=\s*(null|\'(\d+)\.(\d+)(?:\.\d+)?\')\s*;/', $installer, $m)) {
+        fail('Cannot read InstallerController::PHP_MAX_EXCLUSIVE.');
+    }
+    if ($m[1] !== 'null' && (int) $m[3] > 0) {
+        $ceiling = $m[2].'.'.((int) $m[3] - 1);
+    }
+
+    $lock = json_decode((string) @file_get_contents($root.'/composer.lock'), true);
 
     foreach ($lock['packages'] ?? [] as $package) {
         $constraint = (string) ($package['require']['php'] ?? '');
@@ -380,8 +393,14 @@ function verify(string $zipPath, ?string $version): array
     return $problems;
 }
 
-$options = getopt('', ['version:', 'out:', 'verify:']);
+$options = getopt('', ['version:', 'out:', 'verify:', 'php-range']);
 $root = dirname(__DIR__, 2);
+
+// The PHP range release.json would carry, without building anything.
+if (array_key_exists('php-range', $options)) {
+    echo json_encode(['min_php' => minimumPhp($root), 'max_php' => maximumPhp($root)]), "\n";
+    exit(0);
+}
 $version = option($options, 'version');
 if ($version !== null) {
     $version = ltrim($version, 'v');

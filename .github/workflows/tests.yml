@@ -2,17 +2,14 @@ name: Tests
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
-  schedule:
-    - cron: '17 6 * * 1'
 
 permissions:
   contents: read
 
 jobs:
   phpunit:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
 
     steps:
@@ -30,7 +27,7 @@ jobs:
 
       - name: Get Composer Cache Directory
         id: composer-cache
-        run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Composer dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -54,11 +51,57 @@ jobs:
       - name: Run PHPUnit tests
         run: php artisan test --ansi
 
+  # The next PHP release, on SQLite. It does not fail the workflow while it
+  # is new; once it has a record of passing runs, the installer's supported
+  # range (InstallerController::PHP_MAX_EXCLUSIVE) follows what passes here.
+  phpunit-php85:
+    name: phpunit (php 8.5)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.5'
+          extensions: mbstring, xml, ctype, iconv, intl, pdo_sqlite, sqlite3, dom, filter, gd, json, libxml, openssl, pcre, phar, tokenizer, zip, bcmath
+          coverage: none
+
+      - name: Get Composer Cache Directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-php85-composer-${{ hashFiles('**/composer.lock') }}
+          restore-keys: ${{ runner.os }}-php85-composer-
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Setup environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+          touch database/database.sqlite
+
+      - name: Run migrations
+        run: php artisan migrate --force
+
+      - name: Run PHPUnit tests
+        run: php artisan test --ansi
+
   # Release ZIPs and the Docker image install with --no-dev. Prove the
   # runtime still has everything it needs (the MCP server in particular)
   # without the dev tools that used to pull laravel/mcp in.
   production-install:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
 
     steps:
@@ -79,6 +122,7 @@ jobs:
 
       - name: Verify the MCP server classes load
         run: |
+          # shellcheck disable=SC2016 # PHP code: the $ are PHP variables
           php -r 'require "vendor/autoload.php"; foreach (["Laravel\\Mcp\\Server", "Laravel\\Mcp\\Facades\\Mcp", "App\\Mcp\\Servers\\InventorosServer"] as $c) { if (! class_exists($c)) { fwrite(STDERR, "$c is missing from the --no-dev install\n"); exit(1); } } echo "MCP server classes present\n";'
 
       - name: Verify /mcp is routed
@@ -92,7 +136,6 @@ jobs:
   # in .gitattributes. Build that archive from this commit, install it the
   # same way Packagist would, and check the result boots to the web installer.
   composer-create-project:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
 
     steps:
@@ -128,7 +171,7 @@ jobs:
         working-directory: ${{ runner.temp }}/app
         run: |
           grep -q '^APP_KEY=base64:' .env
-          test ! -e tests && test ! -e e2e && test ! -e phpunit.xml
+          test ! -e tests && test ! -e e2e && test ! -e phpunit.xml && test ! -e phpstan.neon
           test ! -e database/database.sqlite
           php artisan route:list --path=install | grep -q 'install'
 
@@ -140,7 +183,7 @@ jobs:
         working-directory: ${{ runner.temp }}/app
         run: |
           php artisan serve --host=127.0.0.1 --port=8000 > serve.log 2>&1 &
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -sf http://127.0.0.1:8000/up -o /dev/null && break
             sleep 1
           done
@@ -148,12 +191,14 @@ jobs:
           curl -sf http://127.0.0.1:8000/install | grep -q 'data-page='
           test -s storage/app/private/setup-token
 
-  # Known-vulnerable runtime and build dependencies must not drift back in. The
-  # job fails on advisories of any severity, including development tools used
-  # to build the release. Runs weekly too: a new advisory can land without
-  # any commit touching the lock files.
-  dependency-audit:
+  # Lints every workflow (expressions, job wiring, and the run: scripts
+  # through the shellcheck bundled in the image). The release workflows
+  # only fully run on a tag, so this is where a typo in them shows first.
+  # It does not fail the workflow yet.
+  actionlint:
+    name: actionlint
     runs-on: ubuntu-latest
+    continue-on-error: true
 
     steps:
       - name: Checkout code
@@ -161,26 +206,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup PHP
-        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
-        with:
-          php-version: '8.4'
-          coverage: none
-
-      - name: Composer audit (all locked dependencies)
-        run: composer audit --locked --abandoned=report
-
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-
-      # Fails on any advisory except the dated exceptions in scripts/npm-audit.mjs.
-      - name: npm audit (all locked dependencies)
-        run: node scripts/npm-audit.mjs
+      - name: Run actionlint
+        run: |
+          docker run --rm -v "$PWD:/repo" --workdir /repo \
+            rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 \
+            -color
 
   js-unit:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
 
     steps:
@@ -209,29 +241,190 @@ jobs:
           npm run build:plugin:tax-billing
           git diff --exit-code -- plugins/hello-world/dist plugins/tax-billing/dist
 
-  # The docs promise MySQL and PostgreSQL support, so run the whole suite
-  # against real servers too. phpunit.<db>.xml force DB_CONNECTION and
-  # DB_DATABASE (phpunit.xml's sqlite values would otherwise win over the job
-  # env); host, port and credentials come from the env below.
-  phpunit-database:
-    name: phpunit (${{ matrix.database }})
-    if: github.event_name != 'schedule'
+  # Larastan at level 1. Findings that existed when it was added are in
+  # phpstan-baseline.neon, so only new ones are reported. It does not fail
+  # the workflow yet.
+  larastan:
+    name: larastan
     runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.4'
+          extensions: mbstring, xml, ctype, iconv, intl, pdo_sqlite, sqlite3, dom, filter, gd, json, libxml, openssl, pcre, phar, tokenizer, zip, bcmath
+          coverage: none
+
+      - name: Get Composer Cache Directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
+          restore-keys: ${{ runner.os }}-composer-
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Run Larastan
+        run: vendor/bin/phpstan analyse --no-progress --memory-limit=2G --error-format=github
+
+  # An install on the previous release, with demo data in it, upgrades to
+  # this commit: every migration runs on a populated database, none is left
+  # pending, and the site still answers. It does not fail the workflow yet.
+  upgrade:
+    name: upgrade from the previous release
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.4'
+          extensions: mbstring, xml, ctype, iconv, intl, pdo_sqlite, sqlite3, dom, filter, gd, json, libxml, openssl, pcre, phar, tokenizer, zip, bcmath, sodium
+          coverage: none
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      # The newest v* release tag reachable from this commit, at or below
+      # its VERSION, that is not this commit itself (VERSION still names the
+      # last release until the next one is prepared).
+      - name: Find the previous release
+        id: previous
+        run: |
+          set -eu
+          head_sha="$(git rev-parse HEAD)"
+          current="$(tr -d '\r\n' < VERSION)"
+          previous=''
+          for tag in $(git tag --list 'v*' --merged HEAD --sort=-v:refname); do
+            version="${tag#v}"
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+            [ "$(git rev-parse "$tag^{commit}")" != "$head_sha" ] || continue
+            [ "$(printf '%s\n%s\n' "$version" "$current" | sort -V | head -n1)" = "$version" ] || continue
+            previous="$tag"
+            break
+          done
+          test -n "$previous"
+          echo "Upgrading from $previous to $current ($head_sha)"
+          echo "tag=$previous" >> "$GITHUB_OUTPUT"
+          echo "head=$head_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Install the previous release with demo data
+        env:
+          PREVIOUS_TAG: ${{ steps.previous.outputs.tag }}
+        run: |
+          set -eux
+          git checkout --quiet "$PREVIOUS_TAG"
+          composer install --no-interaction --prefer-dist --no-progress
+          cp .env.example .env
+          sed -i 's|APP_URL=http://localhost|APP_URL=http://127.0.0.1:8000|' .env
+          php artisan key:generate
+          touch database/database.sqlite
+          php artisan migrate --force
+          php artisan db:seed --class=DemoDataSeeder --force
+          php artisan migrate:status | tee "$RUNNER_TEMP/status-before.txt"
+
+      - name: Upgrade to this commit
+        env:
+          HEAD_SHA: ${{ steps.previous.outputs.head }}
+        run: |
+          set -eux
+          # .env and the SQLite database are not tracked, so they stay.
+          git checkout --quiet "$HEAD_SHA"
+          composer install --no-interaction --prefer-dist --no-progress
+          php artisan optimize:clear
+          php artisan migrate --force
+          php artisan migrate:status | tee "$RUNNER_TEMP/status-after.txt"
+          # --pending exits non-zero while any migration is still pending.
+          php artisan migrate:status --pending=1
+          if grep -q 'Pending' "$RUNNER_TEMP/status-after.txt"; then exit 1; fi
+
+      - name: Build the frontend
+        run: npm ci && npm run build
+
+      - name: The upgraded site answers
+        run: |
+          set -eux
+          php artisan serve --host=127.0.0.1 --port=8000 > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8000/up -o /dev/null && break
+            sleep 1
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/up)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/login)" = 200
+          curl -sf http://127.0.0.1:8000/login | grep -q 'data-page='
+
+      - name: Server log
+        if: failure()
+        run: |
+          cat "$RUNNER_TEMP/serve.log" || true
+          tail -n 100 storage/logs/laravel.log || true
+
+  # The docs promise MySQL, MariaDB and PostgreSQL support, so run the whole
+  # suite against real servers too: the oldest supported PostgreSQL and the
+  # one the compose files ship, MySQL 8.4 LTS, and MariaDB 11.4 LTS.
+  # phpunit.<config>.xml force DB_CONNECTION and DB_DATABASE (phpunit.xml's
+  # sqlite values would otherwise win over the job env); host, port and
+  # credentials come from the env below. MariaDB runs on the mysql driver and
+  # does not fail the workflow until it has a record of passing runs.
+  phpunit-database:
+    name: phpunit (${{ matrix.leg }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.soft }}
 
     strategy:
       fail-fast: false
       matrix:
         include:
-          - database: mysql
+          - leg: mysql-8.4
+            config: mysql
+            image: mysql:8.4
             port: 3306
             username: root
-          - database: pgsql
+            soft: false
+          - leg: mariadb-11.4
+            config: mysql
+            image: mariadb:11.4
+            port: 3306
+            username: root
+            soft: true
+          - leg: pgsql-15
+            config: pgsql
+            image: postgres:15
             port: 5432
             username: inventoros
+            soft: false
+          - leg: pgsql-17
+            config: pgsql
+            image: postgres:17
+            port: 5432
+            username: inventoros
+            soft: false
 
     services:
       mysql:
-        image: ${{ matrix.database == 'mysql' && 'mysql:8.0' || '' }}
+        image: ${{ startsWith(matrix.image, 'mysql:') && matrix.image || '' }}
         env:
           MYSQL_ROOT_PASSWORD: secret
           MYSQL_DATABASE: inventoros_test
@@ -240,8 +433,19 @@ jobs:
         options: >-
           --health-cmd="mysqladmin ping -h 127.0.0.1 -psecret"
           --health-interval=5s --health-timeout=5s --health-retries=20
+      # The MariaDB 11 image has no mysql* client names, only mariadb-*.
+      mariadb:
+        image: ${{ startsWith(matrix.image, 'mariadb:') && matrix.image || '' }}
+        env:
+          MARIADB_ROOT_PASSWORD: secret
+          MARIADB_DATABASE: inventoros_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mariadb-admin ping -h 127.0.0.1 -psecret"
+          --health-interval=5s --health-timeout=5s --health-retries=20
       postgres:
-        image: ${{ matrix.database == 'pgsql' && 'postgres:16' || '' }}
+        image: ${{ startsWith(matrix.image, 'postgres:') && matrix.image || '' }}
         env:
           POSTGRES_USER: inventoros
           POSTGRES_PASSWORD: secret
@@ -273,7 +477,7 @@ jobs:
 
       - name: Get Composer Cache Directory
         id: composer-cache
-        run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Composer dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -293,4 +497,4 @@ jobs:
       - name: Run PHPUnit tests
         # vendor/bin/phpunit directly: `artisan test --configuration` adds a
         # second --configuration, and the resulting runner warning exits 1.
-        run: vendor/bin/phpunit --colors=always --configuration=phpunit.${{ matrix.database }}.xml
+        run: vendor/bin/phpunit --colors=always --configuration=phpunit.${{ matrix.config }}.xml

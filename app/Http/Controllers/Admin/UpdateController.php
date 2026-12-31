@@ -7,7 +7,9 @@ namespace App\Http\Controllers\Admin;
 use App\Domains\Organizations\Enums\SecurityEvent;
 use App\Http\Controllers\Controller;
 use App\Services\Update\UpdateSecurityEvents;
+use App\Services\Update\UpdateState;
 use App\Services\UpdateService;
+use App\Support\SchedulerHealth;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -25,6 +27,9 @@ class UpdateController extends Controller
     /** Session key holding the maintenance bypass secret prepare() handed out. */
     private const BYPASS_SECRET = 'update_bypass_secret';
 
+    /** An update is handed to a scheduler that ran within this many minutes. */
+    private const HANDOFF_HEARTBEAT_MINUTES = 3;
+
     /**
      * @var UpdateService The update service instance
      */
@@ -35,8 +40,9 @@ class UpdateController extends Controller
      *
      * @param  UpdateService  $updateService  The update service instance
      * @param  UpdateSecurityEvents  $securityEvents  Records deleted backups in the security log
+     * @param  SchedulerHealth  $schedulerHealth  The scheduler's heartbeat and PHP version
      */
-    public function __construct(UpdateService $updateService, protected UpdateSecurityEvents $securityEvents)
+    public function __construct(UpdateService $updateService, protected UpdateSecurityEvents $securityEvents, protected SchedulerHealth $schedulerHealth)
     {
         $this->updateService = $updateService;
     }
@@ -57,7 +63,7 @@ class UpdateController extends Controller
 
         $currentVersion = $this->updateService->getCurrentVersion();
         $latestRelease = $this->updateService->getLatestRelease();
-        $updateAvailable = $this->updateService->isUpdateAvailable();
+        $updateAvailable = $this->updateService->isUpdateAvailable($latestRelease);
         $backups = $this->updateService->listBackups();
 
         return Inertia::render('Admin/Update/Index', [
@@ -67,6 +73,47 @@ class UpdateController extends Controller
             'backups' => $backups,
             'githubRepo' => config('app.github_repo'),
             'interruptedUpdate' => $this->updateService->interruptedOperation(),
+            // An update handed to the scheduler and not started yet.
+            'waitingUpdate' => $this->updateService->waitingRequest(),
+            // The cron PHP may be another version than the web PHP.
+            'schedulerPhpVersion' => $this->schedulerHealth->schedulerPhpVersion(),
+            'webPhpVersion' => SchedulerHealth::phpVersion(),
+        ]);
+    }
+
+    /**
+     * Where the running (or last) update, restore or recovery is, for the
+     * Updates page to poll while its long request runs: a request cut off
+     * by a proxy or the browser is not a failed update. Never holds the
+     * bypass secret or a server path.
+     */
+    public function status(Request $request, UpdateState $state): JsonResponse
+    {
+        if (! $request->user()->is_admin) {
+            abort(403, 'Only administrators can manage updates.');
+        }
+
+        // A request the scheduler never picked up must not keep blocking.
+        $this->updateService->expireStaleRequest();
+
+        $record = $state->read();
+        if ($record !== null) {
+            $backupPath = $record['backup_path'] ?? null;
+            $record['backup_path'] = is_string($backupPath) ? basename($backupPath) : null;
+
+            // How long an update has waited for the scheduler.
+            $age = UpdateService::requestAge($record);
+            if ($age !== null) {
+                $record['age_seconds'] = $age;
+            }
+        }
+
+        return response()->json([
+            'record' => $record,
+            'running' => $state->isRunning(),
+            'progress' => $state->progress(),
+            'last_result' => $state->lastResult(),
+            'current_version' => $this->updateService->getCurrentVersion(),
         ]);
     }
 
@@ -84,9 +131,10 @@ class UpdateController extends Controller
             abort(403, 'Only administrators can manage updates.');
         }
 
+        // The Check button: ask GitHub now, not the cached answer.
         $currentVersion = $this->updateService->getCurrentVersion();
-        $latestRelease = $this->updateService->getLatestRelease();
-        $updateAvailable = $this->updateService->isUpdateAvailable();
+        $latestRelease = $this->updateService->getLatestRelease(fresh: true);
+        $updateAvailable = $this->updateService->isUpdateAvailable($latestRelease);
 
         return response()->json([
             'success' => true,
@@ -118,6 +166,9 @@ class UpdateController extends Controller
         return response()->json([
             'success' => true,
             'bypass_url' => url('/'.$secret),
+            // A result the status shows that started from now on is the
+            // outcome of the run the page is about to start.
+            'server_time' => now()->toIso8601String(),
         ]);
     }
 
@@ -155,6 +206,12 @@ class UpdateController extends Controller
             abort(403, 'Only administrators can perform updates.');
         }
 
+        // The scheduler runs it in CLI PHP, with no web time limit or proxy
+        // timeout. in_request: the page's fallback when it was not picked up.
+        if (! $request->boolean('in_request') && $this->schedulerCanRunUpdates()) {
+            return response()->json($this->updateService->requestUpdate($user->id, $this->bypassSecret($request)));
+        }
+
         // A browser or proxy that gives up must not stop the update halfway.
         ignore_user_abort(true);
         set_time_limit(config('limits.timeouts.update_operation'));
@@ -162,6 +219,53 @@ class UpdateController extends Controller
         $result = $this->updateService->update(null, null, $this->bypassSecret($request));
 
         return response()->json($result);
+    }
+
+    /**
+     * Whether to hand an update to the scheduler: turned on
+     * (update.via_scheduler), the scheduler ran in the last
+     * HANDOFF_HEARTBEAT_MINUTES, as the same OS user (where known) and with
+     * the same PHP major.minor version as this web server, and the site is
+     * not already down (a bypass session
+     * finishing an earlier run).
+     */
+    private function schedulerCanRunUpdates(): bool
+    {
+        if (! config('update.via_scheduler') || app()->isDownForMaintenance()) {
+            return false;
+        }
+
+        $heartbeat = $this->schedulerHealth->lastHeartbeat();
+        if ($heartbeat === null || $heartbeat->lessThan(now()->subMinutes(self::HANDOFF_HEARTBEAT_MINUTES))) {
+            return false;
+        }
+
+        // Another OS user than the web server's cannot read the request's
+        // bypass secret. Compared only where both are known.
+        $schedulerUser = $this->schedulerHealth->schedulerProcessUser();
+        $webUser = $this->schedulerHealth->processUser();
+        if ($schedulerUser !== null && $webUser !== null && $schedulerUser !== $webUser) {
+            return false;
+        }
+
+        $minor = fn (?string $version): string => implode('.', array_slice(explode('.', (string) $version), 0, 2));
+
+        return $this->schedulerHealth->schedulerPhpVersion() !== null
+            && $minor($this->schedulerHealth->schedulerPhpVersion()) === $minor(SchedulerHealth::phpVersion());
+    }
+
+    /**
+     * Withdraw an update handed to the scheduler that it has not started
+     * (see UpdateService::withdrawRequest()), so the page can run it in its
+     * own request instead.
+     */
+    public function withdraw(Request $request): JsonResponse
+    {
+        if (! $request->user()->is_admin) {
+            abort(403, 'Only administrators can perform updates.');
+        }
+
+        return response()->json($this->updateService->withdrawRequest());
     }
 
     /**
@@ -177,6 +281,11 @@ class UpdateController extends Controller
         if (! $user->is_admin) {
             abort(403, 'Only administrators can create backups.');
         }
+
+        // A browser or proxy that gives up, or the request time limit, must
+        // not stop the backup between the database dump and the archive.
+        ignore_user_abort(true);
+        set_time_limit(config('limits.timeouts.update_operation'));
 
         try {
             $backupPath = $this->updateService->createBackup();

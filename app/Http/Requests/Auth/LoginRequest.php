@@ -55,12 +55,9 @@ final class LoginRequest extends FormRequest
      */
     public function authenticate(): void
     {
-        $this->ensureIsNotRateLimited();
+        $this->countAttemptWithinLimits();
 
         if (! Auth::attempt($this->only('email', 'password'), $this->boolean('remember'))) {
-            RateLimiter::hit($this->throttleKey());
-            app(AccountLoginLimiter::class)->recordFailure($this->string('email')->value());
-
             throw ValidationException::withMessages([
                 'email' => trans('auth.failed'),
             ]);
@@ -78,18 +75,29 @@ final class LoginRequest extends FormRequest
     }
 
     /**
-     * Ensure the login request is not rate limited.
+     * Count this attempt against both limits, then ensure it is within them.
+     *
+     * Counted before the password is checked, so requests sent in parallel
+     * cannot all pass the check before the first failure is recorded. A
+     * successful sign-in clears both counts (see authenticate()).
      *
      * @throws ValidationException
      */
-    public function ensureIsNotRateLimited(): void
+    private function countAttemptWithinLimits(): void
     {
         $account = app(AccountLoginLimiter::class);
+        $device = app(KnownSignInDevice::class);
         $email = $this->string('email')->value();
 
-        if (RateLimiter::tooManyAttempts($this->throttleKey(), self::MAX_LOGIN_ATTEMPTS)) {
+        if (RateLimiter::hit($this->throttleKey()) > self::MAX_LOGIN_ATTEMPTS) {
             $seconds = RateLimiter::availableIn($this->throttleKey());
-        } elseif ($account->tooManyFailures($email) && ! app(KnownSignInDevice::class)->recognises($this, $email)) {
+
+            // When the account is held as well, give the longer wait, so
+            // nobody retries after a minute only to be told an hour.
+            if ($account->isSpent($email) && ! $device->recognises($this, $email)) {
+                $seconds = max($seconds, $account->secondsUntilAvailable($email));
+            }
+        } elseif (! $account->countAttempt($email) && ! $device->recognises($this, $email)) {
             // A browser that signed in to this account before is exempt, so
             // someone spending the budget cannot keep the owner out.
             $seconds = $account->secondsUntilAvailable($email);

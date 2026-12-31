@@ -2,7 +2,7 @@ Inventoros publishes a production Docker image to the GitHub Container Registry 
 
 ```
 ghcr.io/inventoros/inventoros:latest   # newest release
-ghcr.io/inventoros/inventoros:3.2.4    # an exact release
+ghcr.io/inventoros/inventoros:3.3.2    # an exact release
 ghcr.io/inventoros/inventoros:2.3      # newest patch of a minor line
 ghcr.io/inventoros/inventoros:2        # newest release of a major line
 ```
@@ -12,6 +12,16 @@ There is no image for releases before v2.0.0. Images are built for x86_64 (amd64
 On a Linux server, the [one-command installer](installation-linux) does everything on this page for you: it installs Docker, writes the `.env`, pins the release and starts the stack. Read on to set it up by hand or to customize it.
 
 The image runs PHP 8.4 under FrankenPHP (Caddy and PHP in one process), serves the app on port 8080 as a non-root user, and ships with production settings: `APP_ENV=production`, `APP_DEBUG=false`, OPcache on, and config, route, view and event caches built at start. The `mysqldump`, `pg_dump` and `sqlite3` clients are included so the built-in backups can capture the database.
+
+## Verifying the image
+
+Images from 3.3.2 on carry a signed build provenance attestation: a statement that this exact image was built by the repository's release workflow. Check it with the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`:
+
+```bash
+gh attestation verify oci://ghcr.io/inventoros/inventoros:3.3.2 --owner Inventoros
+```
+
+Use the tag you are about to run. The command fails if the image has no attestation from the Inventoros organization. Images before 3.3.2 cannot be verified this way.
 
 ## Prerequisites
 
@@ -27,7 +37,7 @@ The repository contains a ready-to-use `docker-compose.prod.yml` that runs four 
 
 ```bash
 mkdir inventoros && cd inventoros
-curl -fsSLO https://raw.githubusercontent.com/Inventoros/Inventoros/v3.2.4/docker-compose.prod.yml
+curl -fsSLO https://raw.githubusercontent.com/Inventoros/Inventoros/v3.3.2/docker-compose.prod.yml
 ```
 
 2. Create a `.env` file next to it, pinning the same release:
@@ -38,7 +48,7 @@ APP_KEY=base64:$(openssl rand -base64 32)
 APP_URL=https://inventory.example.com
 DB_PASSWORD=$(openssl rand -hex 24)
 INVENTOROS_SETUP_TOKEN=$(openssl rand -hex 24)
-INVENTOROS_IMAGE=ghcr.io/inventoros/inventoros:3.2.4
+INVENTOROS_IMAGE=ghcr.io/inventoros/inventoros:3.3.2
 EOF
 ```
 
@@ -56,12 +66,12 @@ docker compose -f docker-compose.prod.yml up -d
 
 | Service | Command | Notes |
 |---|---|---|
-| `app` | FrankenPHP web server | Runs migrations on start (`RUN_MIGRATIONS=true`), exposes port 8080, health check on `/up` |
+| `app` | FrankenPHP web server | Runs migrations on start (`RUN_MIGRATIONS=true`), exposes port 8080, health check on `/up` (fails while the database cannot be reached; stays up in maintenance mode) |
 | `worker` | `php artisan queue:work --tries=3 --backoff=60,300,900 --max-time=3600 --sleep=3` | Sends queued mail, webhooks, imports and exports. No health check |
-| `scheduler` | `php artisan schedule:work` | Reorder-point checks, retention pruning and other scheduled jobs. No health check |
+| `scheduler` | `php artisan schedule:work` | Reorder-point checks, retention pruning and other scheduled jobs. No health check. Given 120 seconds to finish a running task when stopped |
 | `db` | PostgreSQL 17 | Data in the `db-data` volume, health check with `pg_isready` |
 
-`docker compose ps` shows `app` and `db` as `healthy` once they are ready. The worker and scheduler start only after `app` is healthy and have no health check of their own, so they show as plain `Up`.
+`docker compose ps` shows `app` and `db` as `healthy` once they are ready. The `app` health check allows a ten-minute start period, because migrations run before the web server starts: failed checks in that time do not count, and the app turns healthy at the first check that passes, so a normal start is not slowed down. The worker and scheduler start only after `app` is healthy and have no health check of their own, so they show as plain `Up`.
 
 Uploads, logs and backups live in `/app/storage`, which is the `storage` volume shared by the three Inventoros containers. Installed plugin code lives in the shared `plugins` volume (`/app/plugins`) and published plugin UI assets in `plugin-assets` (`/app/public/plugin-assets`). Back up these three volumes and `db-data`. Keeping plugin code shared lets queued jobs and the scheduler use the same plugins as the web app, and preserves installations when containers are recreated.
 
@@ -90,13 +100,13 @@ The settings specific to the image:
 | `APP_PORT` | `8080` | Host port the `app` service is published on (compose file only; see [Changing the port](#changing-the-port)) |
 | `SERVER_NAME` | `:8080` | Caddy site address inside the container. Leave it alone unless the container should obtain HTTPS certificates itself (see [HTTPS without a proxy](#https-without-a-proxy)) |
 | `TRUSTED_PROXIES` | `private_ranges` | Reverse proxies whose `X-Forwarded-*` headers are believed (see [Behind a reverse proxy](#behind-a-reverse-proxy)) |
-| `DB_WAIT_SECONDS` | `60` | How long to wait for the database port before starting |
-| `INVENTOROS_IMAGE` | `ghcr.io/inventoros/inventoros:latest` | Image the compose file runs; set an exact tag to pin a release (compose file only) |
+| `DB_WAIT_SECONDS` | `60` | How long to wait for the database port before starting. If it never answers, the container exits with "database at host:port not reachable" in its log (and Docker restarts it) |
+| `INVENTOROS_IMAGE` | the release the compose file came from | Image the compose file runs; set an exact tag to move to another release (compose file only) |
 | `PASSWORD_CHECK_BREACHED` | `true` | Check new passwords against a list of breached passwords online (only the first five characters of the password's SHA-1 hash are sent). Set `false` on a server without internet access. Not named in the compose file: add it to the shared `environment` block |
 | `SESSION_ENCRYPT` | `true` | Encrypt session data with `APP_KEY` before it is stored. Sessions briefly hold two-factor setup secrets and newly created API tokens and webhook secrets, so leave it on. `false` in the `.env` next to the compose file turns it off |
 | `SESSION_SECURE_COOKIE` | follows the request | Unset, the session cookie is marked Secure exactly when the request arrived over HTTPS (directly or through a trusted proxy). Set `true` to force it once the site is HTTPS-only |
 
-To use MySQL instead of PostgreSQL, replace the `db` service with a `mysql:8.0` container (with `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` and a health check, because the Inventoros containers wait for `db` to be healthy) and set `DB_CONNECTION: mysql` and `DB_PORT: "3306"` in the shared environment block.
+To use MySQL instead of PostgreSQL, replace the `db` service with a `mysql:8.4` container (with `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` and a health check, because the Inventoros containers wait for `db` to be healthy) and set `DB_CONNECTION: mysql` and `DB_PORT: "3306"` in the shared environment block.
 
 ### Changing the port
 
@@ -184,7 +194,7 @@ docker compose -f docker-compose.prod.yml pull
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-With a pinned release, change `INVENTOROS_IMAGE` in `.env` to the new version (for example `ghcr.io/inventoros/inventoros:3.2.4`) before pulling. Back up first: see [Updates & Backups](updates). Do not use the in-app updater inside a container: it replaces files in the running container, and those changes are lost when the container is recreated.
+First change `INVENTOROS_IMAGE` in `.env` to the new version (for example `ghcr.io/inventoros/inventoros:3.3.2`). Without it, `docker-compose.prod.yml` runs the release it was downloaded with (files before 3.3.2 used `latest`, which moved to every new release, major versions included). Before a new major version, read its upgrade notes. Back up first: see [Updates & Backups](updates). Do not use the in-app updater inside a container: it replaces files in the running container, and those changes are lost when the container is recreated.
 
 ## Building the image yourself
 
@@ -201,7 +211,7 @@ docker build -t inventoros .
 - **Only a blank page (or the tab icon) behind a proxy, with "Mixed Content" in the browser console.** The app does not trust the proxy, or `APP_URL` is not the `https://` address. See [Behind a reverse proxy](#behind-a-reverse-proxy).
 - **Every form answers "419 Page Expired".** The session cookie is not coming back. This happens when `SESSION_SECURE_COOKIE=true` while the app is opened over plain HTTP; leave it unset.
 - **A container shows `unhealthy`.** `docker inspect --format '{{json .State.Health}}' <container>` shows the failing probe. The `app` health check requests `/up` at the address `SERVER_NAME` makes Caddy listen on; with `SERVER_NAME` set to a domain it fails until Caddy has a certificate. Images up to v2.0.0 always probed port 8080, so changing `SERVER_NAME` marked them unhealthy. In the development stack (`docker-compose.yml`), older checkouts showed `worker` and `scheduler` as unhealthy because they inherited the web server's health check; update your checkout.
-- **`docker compose up` reports `dependency failed to start: container ... is unhealthy`.** The worker and scheduler wait for `app` to be healthy. `docker compose -f docker-compose.prod.yml logs app` shows why it is not (usually the database password or `APP_KEY`).
+- **`docker compose up` reports `dependency failed to start: container ... is unhealthy`.** The worker and scheduler wait for `app` to be healthy. `docker compose -f docker-compose.prod.yml logs app` shows why it is not (usually the database password or `APP_KEY`). `/up` answers 500 while the app cannot reach the database.
 
 ## Development stack
 

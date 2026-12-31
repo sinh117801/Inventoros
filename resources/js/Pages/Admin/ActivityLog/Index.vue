@@ -72,7 +72,7 @@ const exportUrl = (format) => {
 const securityLabels = Object.fromEntries(props.securityEvents.map((e) => [e.value, e.label]));
 
 // Security events that signal a problem rather than routine account activity.
-const securityWarnings = ['auth.failed', 'auth.lockout', 'two_factor.failed', 'two_factor.disabled', 'authz.denied', 'portal.failed'];
+const securityWarnings = ['auth.failed', 'auth.lockout', 'auth.password_check_locked', 'two_factor.failed', 'two_factor.disabled', 'authz.denied', 'portal.failed', 'portal.lockout'];
 
 const actionLabel = (actionType) => labelForAction(actionType, { t, te, securityLabels });
 // The logger stores its canonical label unless the author supplies a description.
@@ -117,6 +117,8 @@ const securityDetails = (activity) => {
             }
             return [{ field, value }];
         })
+        // The actor is already named above the entry while the account exists.
+        .filter(({ field }) => field !== 'actor_id' && !(activity.user && ['actor_email', 'actor_name'].includes(field)))
         .filter(({ value }) => value != null && value !== '' && !(Array.isArray(value) && value.length === 0));
 };
 

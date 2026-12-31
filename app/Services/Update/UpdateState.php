@@ -19,8 +19,8 @@ use RuntimeException;
  *     {
  *         "format": 1,
  *         "operation": "update" | "restore",
- *         "phase": "maintenance" | "backup" | "install" | "migrate" | "optimize"
- *                  | "complete" | "rollback" | "restore",
+ *         "phase": "requested" | "maintenance" | "backup" | "install" | "migrate"
+ *                  | "optimize" | "complete" | "rollback" | "restore",
  *         "backup_path": "/abs/path/backup_....zip" | null,
  *         "from_version": "3.1.0",
  *         "to_version": "3.1.1" | null,
@@ -30,6 +30,25 @@ use RuntimeException;
  *
  * It is always written to a new file and renamed into place, so a reader
  * never sees half a record. It never holds the maintenance bypass secret.
+ *
+ * An update handed to the scheduler (request()) is recorded in phase
+ * `requested`, with `requested_by` (the user id) and `requested_at`, before
+ * anything runs. Its bypass secret, which `down --secret` needs in plain
+ * text, waits in temp/update-request.secret (mode 0600, left out of
+ * backups) until the scheduler has put the site into maintenance mode.
+ *
+ * Beside it, for the Updates page to poll (GET admin/update/status):
+ *
+ * - update-result.json (next to the record) holds how the last update,
+ *   restore or recovery ended: operation, success, message, error, from and
+ *   to version, started_at and finished_at. Written the same way as the
+ *   record, kept until the next run ends, never holding the secret.
+ * - update-progress.log (next to the run lock, under temp/) holds the
+ *   progress lines of the current or last run, one timestamped line each,
+ *   emptied when a run begins.
+ *
+ * Both are written without the server's install and storage paths, since
+ * the page shows them as they are.
  *
  * The run lock is an flock() on storage/app/temp/update.lock, held for as
  * long as an update, restore or recovery runs. The operating system drops
@@ -43,7 +62,22 @@ class UpdateState
 
     protected string $path;
 
+    /** The phase of an update handed to the scheduler and not started yet. */
+    public const REQUESTED = 'requested';
+
+    /** Progress lines the status shows. */
+    public const PROGRESS_LINES = 50;
+
+    /** Longest message kept in a result or a progress line. */
+    private const MESSAGE_LENGTH = 2000;
+
     protected string $lockPath;
+
+    protected string $resultPath;
+
+    protected string $progressPath;
+
+    protected string $secretPath;
 
     /** @var resource|null */
     private $lock = null;
@@ -52,11 +86,213 @@ class UpdateState
     {
         $this->path = $path ?? (string) config('update.state_file', storage_path('app/update-state.json'));
         $this->lockPath = $lockPath ?? (string) config('update.lock_file', storage_path('app/temp/update.lock'));
+        $this->resultPath = dirname($this->path).'/update-result.json';
+        $this->progressPath = dirname($this->lockPath).'/update-progress.log';
+        $this->secretPath = dirname($this->lockPath).'/update-request.secret';
+    }
+
+    /**
+     * Record an update handed to the scheduler (see the class comment),
+     * replacing any earlier record.
+     *
+     * @throws RuntimeException When it cannot be written.
+     */
+    public function request(string $fromVersion, int|string|null $requestedBy): void
+    {
+        $now = now()->toIso8601String();
+
+        $this->write([
+            'format' => self::FORMAT,
+            'operation' => 'update',
+            'phase' => self::REQUESTED,
+            'backup_path' => null,
+            'from_version' => $fromVersion,
+            'to_version' => null,
+            'requested_by' => $requestedBy,
+            'requested_at' => $now,
+            'started_at' => $now,
+            'updated_at' => $now,
+        ]);
+    }
+
+    /**
+     * Whether $record is an update waiting for the scheduler.
+     *
+     * @param  array<string, mixed>|null  $record
+     */
+    public static function isRequested(?array $record): bool
+    {
+        return ($record['phase'] ?? null) === self::REQUESTED;
+    }
+
+    /**
+     * Keep the bypass secret of a requested update for the scheduler, in a
+     * file only this user can read.
+     *
+     * @throws RuntimeException When it cannot be written.
+     */
+    public function storeRequestSecret(#[\SensitiveParameter] string $secret): void
+    {
+        $this->ensureDirectory($this->secretPath);
+        $temporary = $this->secretPath.'.'.bin2hex(random_bytes(4)).'.tmp';
+
+        // Created unreadable to others before the secret goes in.
+        $previous = umask(0077);
+        try {
+            $written = @file_put_contents($temporary, $secret);
+        } finally {
+            umask($previous);
+        }
+        @chmod($temporary, 0600);
+
+        if ($written === false || ! @rename($temporary, $this->secretPath)) {
+            @unlink($temporary);
+
+            throw new RuntimeException('Could not store the maintenance bypass secret for the scheduler in '.$this->secretPath.'.');
+        }
+    }
+
+    /**
+     * The bypass secret of the requested update; null when there is none.
+     */
+    public function requestSecret(): ?string
+    {
+        if (! is_file($this->secretPath)) {
+            return null;
+        }
+
+        $secret = trim((string) @file_get_contents($this->secretPath));
+
+        return $secret === '' ? null : $secret;
+    }
+
+    /**
+     * Delete the bypass secret of a requested update. Best effort.
+     */
+    public function forgetRequestSecret(): void
+    {
+        if (is_file($this->secretPath) && ! @unlink($this->secretPath) && is_file($this->secretPath)) {
+            Log::warning('Could not delete the maintenance bypass secret of a requested update', ['file' => $this->secretPath]);
+        }
     }
 
     public function path(): string
     {
         return $this->path;
+    }
+
+    /**
+     * Record how an update, restore or recovery ended, replacing the result
+     * of the one before.
+     *
+     * @param  array{success?: bool, message?: string, error?: string}  $result
+     *
+     * @throws RuntimeException When it cannot be written.
+     */
+    public function recordResult(string $operation, array $result, string $startedAt, ?string $fromVersion, ?string $toVersion): void
+    {
+        $error = $result['error'] ?? null;
+
+        $this->writeJson($this->resultPath, [
+            'format' => self::FORMAT,
+            'operation' => $operation,
+            'success' => (bool) ($result['success'] ?? false),
+            'message' => self::shown((string) ($result['message'] ?? '')),
+            'error' => is_string($error) ? self::shown($error) : null,
+            'from_version' => $fromVersion,
+            'to_version' => $toVersion,
+            'started_at' => $startedAt,
+            'finished_at' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * How the last update, restore or recovery ended; null when none has
+     * ended since this was added, or the file cannot be read.
+     *
+     * @return array{operation: string, success: bool, message: string, error: string|null, from_version: string|null, to_version: string|null, started_at: string, finished_at: string}|null
+     */
+    public function lastResult(): ?array
+    {
+        if (! is_file($this->resultPath)) {
+            return null;
+        }
+
+        $data = json_decode((string) @file_get_contents($this->resultPath), true);
+
+        if (! is_array($data) || ! isset($data['operation'], $data['started_at'])) {
+            return null;
+        }
+
+        unset($data['format']);
+
+        return $data;
+    }
+
+    /**
+     * Empty the progress log: a new run begins. Best effort.
+     */
+    public function startProgress(): void
+    {
+        $this->ensureDirectory($this->progressPath);
+
+        if (@file_put_contents($this->progressPath, '') === false) {
+            Log::warning('Could not empty the update progress log', ['file' => $this->progressPath]);
+        }
+    }
+
+    /**
+     * Add a progress line. Best effort: the run goes on without it.
+     */
+    public function appendProgress(string $message): void
+    {
+        $this->ensureDirectory($this->progressPath);
+        $line = now()->toIso8601String()."\t".self::shown((string) preg_replace('/\s*[\r\n]+\s*/', ' ', $message))."\n";
+
+        if (@file_put_contents($this->progressPath, $line, FILE_APPEND | LOCK_EX) === false) {
+            Log::warning('Could not write to the update progress log', ['file' => $this->progressPath]);
+        }
+    }
+
+    /**
+     * The last PROGRESS_LINES progress lines, oldest first.
+     *
+     * @return list<array{at: string|null, message: string}>
+     */
+    public function progress(): array
+    {
+        if (! is_file($this->progressPath)) {
+            return [];
+        }
+
+        $lines = @file($this->progressPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        if ($lines === false) {
+            return [];
+        }
+
+        return array_map(function (string $line): array {
+            $parts = explode("\t", $line, 2);
+
+            return count($parts) === 2 ? ['at' => $parts[0], 'message' => $parts[1]] : ['at' => null, 'message' => $line];
+        }, array_values(array_slice($lines, -self::PROGRESS_LINES)));
+    }
+
+    /**
+     * A message as the Updates page may show it: without the server's
+     * install and storage paths, and cut short.
+     */
+    private static function shown(string $message): string
+    {
+        $message = UpdateSecurityEvents::withoutServerPaths($message, storage_path(), base_path());
+
+        // A split install's web root (public_html, say) lies outside the
+        // install directory: it reads "public".
+        $webRoot = rtrim(public_path(), '/\\');
+        if ($webRoot !== '') {
+            $message = str_replace([$webRoot, str_replace('\\', '/', $webRoot)], 'public', $message);
+        }
+
+        return mb_substr($message, 0, self::MESSAGE_LENGTH);
     }
 
     /**
@@ -258,22 +494,37 @@ class UpdateState
      */
     private function write(array $record): void
     {
-        $directory = dirname($this->path);
-        if (! is_dir($directory)) {
-            @mkdir($directory, 0755, true);
-        }
+        $this->writeJson($this->path, $record);
+    }
 
-        $temporary = $this->path.'.'.bin2hex(random_bytes(4)).'.tmp';
-        $json = json_encode($record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    /**
+     * @param  array<string, mixed>  $record
+     *
+     * @throws RuntimeException
+     */
+    private function writeJson(string $path, array $record): void
+    {
+        $this->ensureDirectory($path);
+
+        $temporary = $path.'.'.bin2hex(random_bytes(4)).'.tmp';
+        $json = json_encode($record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
 
         if (@file_put_contents($temporary, $json."\n") === false) {
-            throw new RuntimeException('Could not write the update state file '.$this->path.'.');
+            throw new RuntimeException('Could not write the update state file '.$path.'.');
         }
 
-        if (! @rename($temporary, $this->path)) {
+        if (! @rename($temporary, $path)) {
             @unlink($temporary);
 
-            throw new RuntimeException('Could not write the update state file '.$this->path.'.');
+            throw new RuntimeException('Could not write the update state file '.$path.'.');
+        }
+    }
+
+    private function ensureDirectory(string $file): void
+    {
+        $directory = dirname($file);
+        if (! is_dir($directory)) {
+            @mkdir($directory, 0755, true);
         }
     }
 }

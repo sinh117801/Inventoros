@@ -107,6 +107,39 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Waiting for background jobs
+    |--------------------------------------------------------------------------
+    |
+    | Once maintenance mode starts, an update (or a restore from the backup
+    | list) waits up to this many seconds for the jobs already running on
+    | the database queues (imports, exports, inventory resets) to finish,
+    | checking every 5 seconds. If some are still running it brings the site
+    | back up and refuses, with nothing changed. 0 checks once without
+    | waiting. Jobs on Redis, SQS and other queues cannot be checked: the
+    | update only warns about them.
+    |
+    */
+
+    'drain_seconds' => max(0, (int) env('INVENTOROS_UPDATE_DRAIN_SECONDS', 120)),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Updates run by the scheduler
+    |--------------------------------------------------------------------------
+    |
+    | An update started on the Updates page is handed to the scheduler (the
+    | schedule:run cron entry), which starts it within a minute in CLI PHP,
+    | with no web time limit or proxy timeout. Only while the scheduler has
+    | run in the last 3 minutes with the same PHP major.minor version as the
+    | web server; otherwise, and with this off, the update runs in the web
+    | request as before.
+    |
+    */
+
+    'via_scheduler' => filter_var(env('INVENTOROS_UPDATE_VIA_SCHEDULER', true), FILTER_VALIDATE_BOOL),
+
+    /*
+    |--------------------------------------------------------------------------
     | Interrupted updates
     |--------------------------------------------------------------------------
     |
@@ -172,6 +205,19 @@ return [
     | `php artisan update:sign <file>` produces the `.sig`.
     |
     */
+
+    /*
+    |--------------------------------------------------------------------------
+    | Pre-update backups kept
+    |--------------------------------------------------------------------------
+    |
+    | Every update takes a backup (backup_pre-update_*.zip). After an update
+    | succeeds, only this many of the newest are kept (never fewer than two).
+    | Backups made by hand are never deleted automatically.
+    |
+    */
+
+    'keep_pre_update_backups' => max(2, (int) env('INVENTOROS_UPDATE_KEEP_PRE_UPDATE_BACKUPS', 3)),
 
     /*
     |--------------------------------------------------------------------------

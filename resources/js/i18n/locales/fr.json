@@ -447,6 +447,7 @@
       "schedulerStale": "Le planificateur a été exécuté pour la dernière fois le {date}. Les e-mails, webhooks, alertes de réapprovisionnement et rapports planifiés sont en attente.",
       "queueBacklog": "Tâches en file d'attente depuis plus de 15 minutes : {count}. Les e-mails et webhooks ne partent pas.",
       "failedJobs": "Tâches en arrière-plan en échec au cours des dernières 24 heures : {count}.",
+      "scheduledTaskFailing": "La tâche planifiée {task} échoue de façon répétée ; dernier échec le {date}. Le journal de l'application contient l'erreur.",
       "help": "Vérifiez que la tâche cron exécute php artisan schedule:run chaque minute. Consultez le guide cPanel pour plus de détails."
     },
     "description": "Aperçu de l'inventaire, des commandes et des priorités de réapprovisionnement.",
@@ -1762,7 +1763,7 @@
       "systemNotifications": "Notifications système",
       "systemNotificationsDesc": "Être notifié des mises à jour système et de la maintenance",
       "userActivityAlerts": "Alertes d'activité des utilisateurs",
-      "userActivityAlertsDesc": "M'envoyer un e-mail lorsqu'un utilisateur est ajouté, qu'un utilisateur devient administrateur ou qu'un compte compte 5 échecs de connexion ou plus en 15 minutes",
+      "userActivityAlertsDesc": "M'envoyer un e-mail lorsqu'un utilisateur est ajouté, qu'un utilisateur devient administrateur ou qu'un compte compte en 15 minutes 5 échecs de connexion ou plus, ou 5 mots de passe incorrects alors qu'il est connecté",
       "savePreferences": "Enregistrer les préférences",
       "userPreferences": "Préférences utilisateur",
       "theme": "Thème",
@@ -1840,9 +1841,13 @@
       "never": "Jamais",
       "revoke": "Révoquer",
       "revokeConfirm": "Révoquer le jeton « {name} » ? Tout ce qui l'utilise cessera immédiatement de fonctionner.",
+      "revokeMinted": "{count} jeton créé à partir de celui-ci sera aussi révoqué. | {count} jetons créés à partir de celui-ci seront aussi révoqués.",
+      "mintedFrom": "Créé à partir de « {name} »",
       "empty": "Vous n'avez encore aucun jeton API.",
       "newTokenTitle": "Votre nouveau jeton API",
       "newTokenHint": "Copiez-le maintenant. Par sécurité, il n'est affiché qu'une seule fois et ne pourra pas être récupéré plus tard.",
+      "newTokenExpires": "Il expire le {date}.",
+      "newTokenNeverExpires": "Il n'expire jamais.",
       "copy": "Copier",
       "copied": "Copié",
       "abilitiesCount": "{count} permission | {count} permissions",
@@ -2157,6 +2162,10 @@
         "plugin_deactivated": "Plugin désactivé",
         "plugin_deleted": "Plugin supprimé",
         "auth_password_check_failed": "Mot de passe incorrect lors de la confirmation d’identité",
+        "auth_password_check_locked": "Confirmation d’identité bloquée après des mots de passe incorrects",
+        "auth_sign_in_unlocked": "Limite de connexion réinitialisée",
+        "two_factor_unlocked": "Blocage à deux facteurs levé",
+        "portal_sign_in_unlocked": "Limite de connexion du portail client réinitialisée",
         "user_password_changed": "Mot de passe modifié",
         "user_email_changed": "Adresse e-mail de connexion modifiée",
         "update_started": "Mise à jour lancée",
@@ -2171,8 +2180,11 @@
         "webhook_deleted": "Webhook supprimé",
         "settings_shipping_changed": "Paramètres d’expédition modifiés",
         "settings_exchange_rates_changed": "Paramètres des taux de change modifiés",
+        "queue_failed_job_retried": "Tâche en échec relancée",
+        "queue_failed_job_deleted": "Tâche en échec supprimée",
         "serial_unreadable": "Vérifié sans numéro de série (illisible)",
-        "serial_unreadable_undone": "Vérification sans numéro de série annulée"
+        "serial_unreadable_undone": "Vérification sans numéro de série annulée",
+        "serial_unreadable_resolved": "Numéro de série enregistré pour une unité vérifiée sans lui"
       },
       "subjects": {
         "Customer": "Client",
@@ -2241,7 +2253,11 @@
         "roles_added": "Rôles ajoutés",
         "roles_removed": "Rôles retirés",
         "warehouses_added": "Entrepôts ajoutés",
-        "warehouses_removed": "Entrepôts retirés"
+        "warehouses_removed": "Entrepôts retirés",
+        "actor_email": "E-mail de l’auteur",
+        "actor_name": "Nom de l’auteur",
+        "os_user": "Utilisateur du système",
+        "host": "Hôte"
       }
     },
     "update": {
@@ -2312,7 +2328,19 @@
       "confirmRecoverUpdate": "Récupérer maintenant ? La sauvegarde faite avant la mise à jour sera restaurée, fichiers et base de données. Tout ce qui a été saisi depuis le {started} sera perdu.",
       "confirmRecoverRestore": "Récupérer maintenant ? {file} sera restauré à nouveau, fichiers et base de données.",
       "confirmRecoverUp": "Récupérer maintenant ? Aucun fichier n'avait été modifié, ou l'opération était terminée : le site sera seulement sorti du mode maintenance.",
-      "confirmDeleteRecordedBackup": "{file} est la sauvegarde dont la mise à jour ou la restauration inachevée a besoin pour la récupération. Sans elle, Récupérer ne peut pas rétablir le site. La supprimer quand même ?"
+      "confirmDeleteRecordedBackup": "{file} est la sauvegarde dont la mise à jour ou la restauration inachevée a besoin pour la récupération. Sans elle, Récupérer ne peut pas rétablir le site. La supprimer quand même ?",
+      "schedulerPhp": "PHP du planificateur : {version}",
+      "schedulerPhpUnknown": "PHP du planificateur : encore inconnu (le planificateur n'a pas encore été exécuté)",
+      "webPhp": "PHP du serveur web : {version}",
+      "phpMismatch": "Le planificateur utilise PHP {scheduler} et le serveur web PHP {web}. Faites pointer la tâche cron vers la même version de PHP : le planificateur exécute les tâches planifiées avec elle.",
+      "handedOff": "Le planificateur lance la mise à jour d'ici une minute. Cette page la suit ; vous pouvez la fermer.",
+      "runningInRequest": "Le planificateur n'a pas lancé la mise à jour en 3 minutes : elle s'exécute maintenant dans cette requête.",
+      "phpMismatchUpdates": "Tant qu'elles diffèrent, les mises à jour s'exécutent dans la requête du navigateur et non dans le planificateur.",
+      "waitingTitle": "Une mise à jour attend le planificateur",
+      "waitingBody": "{name} a confié une mise à jour au planificateur, qui devrait la lancer d'ici une minute. Si elle n'a pas commencé après {minutes} minutes, retirez-la et relancez l'installation.",
+      "withdraw": "Retirer",
+      "withdrawing": "Retrait...",
+      "withdrawFailed": "Impossible de retirer la mise à jour."
     },
     "createRole": "Créer un rôle",
     "createUser": "Créer un utilisateur",
@@ -2759,6 +2787,7 @@
       "databaseInstalled": "Base de données installée.",
       "unfinishedInstall": "La base de données contient déjà des tables, sans doute d'une installation précédente inachevée, et l'installation par-dessus a échoué : {error}",
       "adminCreated": "Compte administrateur créé.",
+      "envNotWritten": "Le compte administrateur a été créé, mais le fichier .env n'a pas pu être mis à jour : {error}. Dans .env, définissez SESSION_DRIVER, CACHE_STORE et QUEUE_CONNECTION sur database, APP_ENV sur production, APP_DEBUG sur false et INVENTOROS_INSTALLED sur true, puis connectez-vous.",
       "locked": "Déverrouillez d'abord l'installateur avec le jeton d'installation.",
       "invalidToken": "Ce jeton d'installation n'est pas correct.",
       "unlocked": "Installateur déverrouillé."
@@ -3735,7 +3764,12 @@
       "needed": "Une approbation est nécessaire avant de continuer. Soumettez-le quand il est prêt.",
       "pending": "En attente d'un approbateur. Aucune modification ni envoi n'est possible d'ici là.",
       "approved": "Approuvé par {name}.",
-      "rejected": "Rejeté par {name}."
+      "rejected": "Rejeté par {name}.",
+      "review": {
+        "pending": "Enregistré au poste de scan et en attente de vérification. Le rejeter ramène la marchandise par un second transfert.",
+        "approved": "Confirmé par {name}.",
+        "rejected": "Rejeté par {name} et annulé par le transfert {transfer}."
+      }
     },
     "settings": {
       "orders": "Les commandes clients doivent être approuvées avant l'expédition",
@@ -3756,8 +3790,30 @@
       "stockTransfers": "Les transferts de stock doivent être approuvés avant leur expédition",
       "stockTransfersHelp": "Les nouveaux transferts attendent une approbation avant de pouvoir être marqués en transit ou terminés.",
       "adminsSelfApprove": "Les administrateurs peuvent approuver leurs propres demandes",
-      "adminsSelfApproveHelp": "Personne d'autre ne peut approuver une demande qu'il a émise. Désactivez cette option pour appliquer la même règle aux administrateurs."
-    }
+      "adminsSelfApproveHelp": "Personne d'autre ne peut approuver une demande qu'il a émise. Désactivez cette option pour appliquer la même règle aux administrateurs.",
+      "stationMoves": "Déplacements au poste de scan",
+      "transfersBefore": "Approuver avant d'enregistrer le déplacement",
+      "transfersBeforeHelp": "Un déplacement fait au poste de scan attend une approbation comme tout autre transfert et est enregistré une fois approuvé.",
+      "transfersReviewAfter": "Vérifier après le déplacement (déplacements au poste de scan uniquement)",
+      "transfersReviewAfterHelp": "Un déplacement fait au poste de scan est enregistré tout de suite et soumis à vérification. Le confirmer le conserve ; le rejeter ramène la marchandise par un second transfert. Les transferts faits ailleurs attendent toujours une approbation."
+    },
+    "kind": {
+      "review": "Vérification"
+    },
+    "reviewHint": "Enregistré au poste de scan. Confirmez-le, ou rejetez-le pour ramener la marchandise.",
+    "reviewStatus": {
+      "pending": "En attente de vérification",
+      "approved": "Confirmé",
+      "rejected": "Rejeté et annulé"
+    },
+    "reviewDecided": {
+      "approved": "Confirmé par {name}",
+      "rejected": "Rejeté par {name} et annulé par le transfert {transfer}"
+    },
+    "acknowledge": "Confirmer",
+    "rejectAndReverse": "Rejeter et annuler",
+    "confirmAcknowledge": "Valider la confirmation",
+    "confirmRejectAndReverse": "Rejeter et ramener la marchandise"
   },
   "cycleCounts": {
     "title": "Planifications d'inventaires tournants",
@@ -3927,6 +3983,9 @@
       "reasonPlaceholder": "Motif du retour ou de l'échange...",
       "notesOptional": "Notes (facultatif)",
       "notesPlaceholder": "Notes supplémentaires...",
+      "notesVisibleHint": "Affiché au client dans le portail.",
+      "internalNotes": "Notes internes (facultatif)",
+      "internalNotesHint": "Seul le personnel peut les voir.",
       "selectItems": "Sélectionner les articles à retourner",
       "ordered": "Commandé : {count}",
       "alreadyReturned": "({count} déjà retourné(s))",
@@ -3965,6 +4024,9 @@
       "rejectWarning": "Le rejet clôture ce retour. Cette action est irréversible.",
       "rejectReason": "Motif du rejet",
       "rejectPlaceholder": "Pourquoi ce retour est-il rejeté ?",
+      "customerNotes": "Notes visibles par le client",
+      "internalNotes": "Notes internes (personnel uniquement)",
+      "rejectReasonHint": "Le client voit ce motif dans le portail.",
       "rejecting": "Rejet..."
     }
   },
@@ -4163,6 +4225,8 @@
       "resend": "Renvoyer l'invitation",
       "revoke": "Révoquer l'accès",
       "confirmRevoke": "Révoquer l'accès au portail pour {email} ? Cette personne sera déconnectée et ne pourra plus se connecter sans nouvelle invitation.",
+      "unlock": "Lever la limite de connexion",
+      "signInLimited": "Connexion suspendue après trop de mots de passe erronés. Les navigateurs déjà connectés auparavant fonctionnent toujours.",
       "empty": "Aucun contact sur le portail pour le moment.",
       "lastLogin": "Dernière connexion le {date}",
       "invited": "Invité le {date}",
@@ -4283,7 +4347,9 @@
       "confirmCancel": "Êtes-vous sûr de vouloir annuler ce transfert ?",
       "prepareTransfer": "Préparer le stock",
       "shipTransfer": "Expédier le transfert",
-      "receiveTransfer": "Réceptionner le transfert"
+      "receiveTransfer": "Réceptionner le transfert",
+      "reviewBanner": "Ce déplacement a été enregistré au poste de scan au moment où il a eu lieu et est vérifié ensuite.",
+      "openReversal": "Ouvrir le transfert {transfer}"
     }
   },
   "tax": {
@@ -4606,7 +4672,12 @@
       "otherShipment": "Préparé dans {shipment}",
       "batchSurplus": "Plus que la quantité enregistrée ({scanned} scannés, {recorded} enregistrés)",
       "documentChanged": "Ce document a changé après le début de la vérification. Le résultat le compare dans son état actuel.",
-      "rescan": "Annulez et scannez à nouveau ces unités"
+      "rescan": "Annulez et scannez à nouveau ces unités",
+      "recordSerials": "Enregistrer les numéros de série scannés",
+      "freeSerial": "Non attribué, peut être enregistré",
+      "recordedSerial": "{serial} enregistré à la place de {replaced}",
+      "recordedSerialAssigned": "{serial} enregistré",
+      "notRecorded": "Ces numéros de série ne peuvent pas être enregistrés. Annulez leurs scans, ou appuyez sur Terminé pour finir sans enregistrer."
     },
     "workflows": {
       "receive": "Réceptionner",
@@ -4715,7 +4786,37 @@
       "actions": "Actions",
       "cancelSession": "Annuler la session",
       "cancelConfirm": "Annuler la session {workflow} commencée par {user} ? Les changements déjà appliqués restent en place.",
-      "cancelFailed": "La session n'a pas pu être annulée."
+      "cancelFailed": "La session n'a pas pu être annulée.",
+      "recordSerial": "Enregistrer le numéro de série",
+      "serialNumber": "Numéro de série"
+    },
+    "settings": {
+      "tab": "Station de scan",
+      "title": "Station de scan",
+      "description": "Ce que la station de scan peut modifier pendant qu'elle vérifie les commandes et les expéditions.",
+      "verifySerialSubstitution": "Enregistrer les numéros de série libres scannés lors de la vérification",
+      "verifySerialSubstitutionHelp": "Si activé, un numéro de série scanné lors de la vérification que la commande ne détient pas, mais qui est libre, peut être enregistré sur sa ligne de commande avec Enregistrer les numéros de série scannés à Terminé. Il remplace un numéro de série attribué qui n'a pas été scanné. Nécessite l'autorisation de modifier les produits."
     }
+  },
+  "failedJobs": {
+    "title": "Tâches en échec",
+    "hubDescription": "Relancez ou supprimez les tâches en arrière-plan en échec.",
+    "description": "Tâches en arrière-plan en échec, pour toute l’installation.",
+    "view": "Voir les tâches en échec",
+    "retention": "Les tâches en échec sont supprimées après {days} jours.",
+    "unsupported": "Cette installation ne conserve pas les tâches en échec dans la base de données. Pour les relancer, exécutez ceci sur le serveur :",
+    "job": "Tâche",
+    "unknownJob": "Tâche inconnue",
+    "queue": "File d’attente",
+    "failedAt": "Échec le",
+    "error": "Erreur",
+    "retry": "Relancer",
+    "retryAll": "Tout relancer",
+    "cannotRetry": "Impossible de relancer : sa classe n’existe plus.",
+    "importAgain": "Impossible de relancer : une importation en échec supprime le fichier téléversé. Importez de nouveau le fichier.",
+    "confirmRetryAll": "Relancer toutes les tâches en échec qui peuvent l’être ?",
+    "confirmDelete": "Supprimer cette tâche en échec ? Elle ne pourra plus être relancée.",
+    "emptyTitle": "Aucune tâche en échec",
+    "emptyDescription": "Les tâches en échec apparaîtront ici."
   }
 }

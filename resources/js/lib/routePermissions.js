@@ -32,6 +32,9 @@ export const ROUTE_PERMISSIONS = {
     "admin.update.index": [
         "manage_organization"
     ],
+    "admin.update.status": [
+        "manage_organization"
+    ],
     "barcode.lookup": [
         "view_products"
     ],
@@ -286,6 +289,9 @@ export const ROUTE_PERMISSIONS = {
     ],
     "settings.exchange-rates.index": [
         "manage_exchange_rates"
+    ],
+    "settings.failed-jobs.index": [
+        "manage_organization"
     ],
     "settings.organization.index": [
         "view_settings"

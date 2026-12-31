@@ -12,7 +12,7 @@
 
 services:
   app:
-    image: ghcr.io/inventoros/inventoros:${INVENTOROS_VERSION:-3.2.4}
+    image: ghcr.io/inventoros/inventoros:${INVENTOROS_VERSION:-3.3.2}
     environment:
       - SERVICE_URL_APP_8080
       - APP_URL=${SERVICE_URL_APP}
@@ -62,10 +62,11 @@ services:
       interval: 15s
       timeout: 5s
       retries: 20
-      start_period: 60s
+      # Migrations run first; the first passing probe ends the start period.
+      start_period: 600s
 
   worker:
-    image: ghcr.io/inventoros/inventoros:${INVENTOROS_VERSION:-3.2.4}
+    image: ghcr.io/inventoros/inventoros:${INVENTOROS_VERSION:-3.3.2}
     command: ["php", "artisan", "queue:work", "--tries=3", "--backoff=60,300,900", "--max-time=3600", "--sleep=3"]
     stop_grace_period: 660s
     environment:
@@ -113,8 +114,10 @@ services:
       test: ["CMD", "true"]
 
   scheduler:
-    image: ghcr.io/inventoros/inventoros:${INVENTOROS_VERSION:-3.2.4}
+    image: ghcr.io/inventoros/inventoros:${INVENTOROS_VERSION:-3.3.2}
     command: ["php", "artisan", "schedule:work"]
+    # Lets a running task finish (and release its overlap lock) on stop.
+    stop_grace_period: 120s
     environment:
       - APP_URL=${SERVICE_URL_APP}
       - APP_KEY=base64:${SERVICE_REALBASE64_32_APPKEY}

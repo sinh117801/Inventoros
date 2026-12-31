@@ -447,6 +447,7 @@
       "schedulerStale": "Der Scheduler ist zuletzt am {date} gelaufen. E-Mails, Webhooks, Nachbestellwarnungen und geplante Berichte warten.",
       "queueBacklog": "Jobs in der Warteschlange, die länger als 15 Minuten warten: {count}. E-Mails und Webhooks werden nicht versendet.",
       "failedJobs": "Hintergrundjobs, die in den letzten 24 Stunden fehlgeschlagen sind: {count}.",
+      "scheduledTaskFailing": "Die geplante Aufgabe {task} schlägt wiederholt fehl, zuletzt am {date}. Der Fehler steht im Anwendungsprotokoll.",
       "help": "Prüfen Sie, dass der Cronjob php artisan schedule:run jede Minute ausführt. Details finden Sie in der cPanel-Anleitung."
     },
     "description": "Überblick über Bestand, Bestellungen und Nachbestellprioritäten.",
@@ -1762,7 +1763,7 @@
       "systemNotifications": "Systembenachrichtigungen",
       "systemNotificationsDesc": "Über Systemaktualisierungen und Wartungsarbeiten benachrichtigt werden",
       "userActivityAlerts": "Warnungen zur Benutzeraktivität",
-      "userActivityAlertsDesc": "Mich per E-Mail benachrichtigen, wenn ein Benutzer hinzugefügt oder zum Administrator gemacht wird oder ein Konto 5 oder mehr fehlgeschlagene Anmeldungen in 15 Minuten hat",
+      "userActivityAlertsDesc": "Mich per E-Mail benachrichtigen, wenn ein Benutzer hinzugefügt oder zum Administrator gemacht wird oder ein Konto innerhalb von 15 Minuten 5 oder mehr fehlgeschlagene Anmeldungen oder 5 falsche Passwörter in einer angemeldeten Sitzung hat",
       "savePreferences": "Einstellungen speichern",
       "userPreferences": "Benutzereinstellungen",
       "theme": "Design",
@@ -1840,9 +1841,13 @@
       "never": "Nie",
       "revoke": "Widerrufen",
       "revokeConfirm": "Token „{name}“ widerrufen? Alles, was es verwendet, funktioniert sofort nicht mehr.",
+      "revokeMinted": "{count} daraus erstelltes Token wird ebenfalls widerrufen. | {count} daraus erstellte Tokens werden ebenfalls widerrufen.",
+      "mintedFrom": "Erstellt aus „{name}“",
       "empty": "Sie haben noch keine API-Tokens.",
       "newTokenTitle": "Ihr neues API-Token",
       "newTokenHint": "Kopieren Sie es jetzt. Aus Sicherheitsgründen wird es nur einmal angezeigt und kann später nicht abgerufen werden.",
+      "newTokenExpires": "Es läuft am {date} ab.",
+      "newTokenNeverExpires": "Es läuft nie ab.",
       "copy": "Kopieren",
       "copied": "Kopiert",
       "abilitiesCount": "{count} Berechtigung | {count} Berechtigungen",
@@ -2157,6 +2162,10 @@
         "plugin_deactivated": "Plugin deaktiviert",
         "plugin_deleted": "Plugin gelöscht",
         "auth_password_check_failed": "Falsches Passwort bei der Identitätsbestätigung",
+        "auth_password_check_locked": "Identitätsbestätigung nach falschen Passwörtern gesperrt",
+        "auth_sign_in_unlocked": "Anmeldelimit zurückgesetzt",
+        "two_factor_unlocked": "Zwei-Faktor-Sperre aufgehoben",
+        "portal_sign_in_unlocked": "Anmeldelimit im Kundenportal zurückgesetzt",
         "user_password_changed": "Passwort geändert",
         "user_email_changed": "Anmelde-E-Mail-Adresse geändert",
         "update_started": "Update gestartet",
@@ -2171,8 +2180,11 @@
         "webhook_deleted": "Webhook gelöscht",
         "settings_shipping_changed": "Versandeinstellungen geändert",
         "settings_exchange_rates_changed": "Wechselkurseinstellungen geändert",
+        "queue_failed_job_retried": "Fehlgeschlagener Job erneut gestartet",
+        "queue_failed_job_deleted": "Fehlgeschlagener Job gelöscht",
         "serial_unreadable": "Ohne Seriennummer geprüft (unlesbar)",
-        "serial_unreadable_undone": "Prüfung ohne Seriennummer rückgängig gemacht"
+        "serial_unreadable_undone": "Prüfung ohne Seriennummer rückgängig gemacht",
+        "serial_unreadable_resolved": "Seriennummer für eine ohne sie geprüfte Einheit erfasst"
       },
       "subjects": {
         "Customer": "Kunde",
@@ -2241,7 +2253,11 @@
         "roles_added": "Hinzugefügte Rollen",
         "roles_removed": "Entfernte Rollen",
         "warehouses_added": "Hinzugefügte Lager",
-        "warehouses_removed": "Entfernte Lager"
+        "warehouses_removed": "Entfernte Lager",
+        "actor_email": "E-Mail des Ausführenden",
+        "actor_name": "Name des Ausführenden",
+        "os_user": "Betriebssystembenutzer",
+        "host": "Host"
       }
     },
     "update": {
@@ -2312,7 +2328,19 @@
       "confirmRecoverUpdate": "Jetzt reparieren? Dabei wird die vor dem Update erstellte Sicherung zurückgespielt, Dateien und Datenbank. Alles, was seit {started} eingegeben wurde, geht verloren.",
       "confirmRecoverRestore": "Jetzt reparieren? Dabei wird {file} erneut zurückgespielt, Dateien und Datenbank.",
       "confirmRecoverUp": "Jetzt reparieren? Es wurden noch keine Dateien geändert oder der Vorgang war schon fertig, daher wird nur der Wartungsmodus beendet.",
-      "confirmDeleteRecordedBackup": "{file} ist die Sicherung, die das nicht abgeschlossene Update bzw. die Wiederherstellung zum Reparieren braucht. Ohne sie kann Reparieren die Website nicht wiederherstellen. Trotzdem löschen?"
+      "confirmDeleteRecordedBackup": "{file} ist die Sicherung, die das nicht abgeschlossene Update bzw. die Wiederherstellung zum Reparieren braucht. Ohne sie kann Reparieren die Website nicht wiederherstellen. Trotzdem löschen?",
+      "schedulerPhp": "Scheduler-PHP: {version}",
+      "schedulerPhpUnknown": "Scheduler-PHP: noch unbekannt (der Scheduler ist noch nicht gelaufen)",
+      "webPhp": "Webserver-PHP: {version}",
+      "phpMismatch": "Der Scheduler verwendet PHP {scheduler}, der Webserver PHP {web}. Richten Sie den Cron-Eintrag auf dieselbe PHP-Version aus: Der Scheduler führt damit die geplanten Aufgaben aus.",
+      "handedOff": "Der Scheduler startet das Update innerhalb einer Minute. Diese Seite verfolgt es; Sie können sie schließen.",
+      "runningInRequest": "Der Scheduler hat das Update nicht innerhalb von 3 Minuten gestartet, daher läuft es jetzt in dieser Anfrage.",
+      "phpMismatchUpdates": "Solange sie sich unterscheiden, laufen Updates in der Browser-Anfrage statt im Scheduler.",
+      "waitingTitle": "Ein Update wartet auf den Scheduler",
+      "waitingBody": "{name} hat ein Update an den Scheduler übergeben, der es innerhalb einer Minute starten sollte. Hat es nach {minutes} Minuten nicht begonnen, ziehen Sie es zurück und installieren Sie das Update erneut.",
+      "withdraw": "Zurückziehen",
+      "withdrawing": "Wird zurückgezogen...",
+      "withdrawFailed": "Das Update konnte nicht zurückgezogen werden."
     },
     "createRole": "Rolle erstellen",
     "createUser": "Benutzer erstellen",
@@ -2759,6 +2787,7 @@
       "databaseInstalled": "Datenbank installiert.",
       "unfinishedInstall": "Die Datenbank enthält bereits Tabellen, vermutlich aus einer früheren, nicht abgeschlossenen Installation, und die Installation darüber ist fehlgeschlagen: {error}",
       "adminCreated": "Administratorkonto erstellt.",
+      "envNotWritten": "Das Administratorkonto wurde erstellt, aber die Datei .env konnte nicht aktualisiert werden: {error}. Setzen Sie in .env SESSION_DRIVER, CACHE_STORE und QUEUE_CONNECTION auf database, APP_ENV auf production, APP_DEBUG auf false und INVENTOROS_INSTALLED auf true und melden Sie sich dann an.",
       "locked": "Entsperren Sie den Installer zuerst mit dem Setup-Token.",
       "invalidToken": "Dieses Setup-Token ist nicht korrekt.",
       "unlocked": "Installer entsperrt."
@@ -3735,7 +3764,12 @@
       "needed": "Dies muss genehmigt werden, bevor es weitergehen kann. Reichen Sie es ein, wenn es bereit ist.",
       "pending": "Wartet auf einen Genehmiger. Bis dahin kann es nicht geändert oder gesendet werden.",
       "approved": "Genehmigt von {name}.",
-      "rejected": "Abgelehnt von {name}."
+      "rejected": "Abgelehnt von {name}.",
+      "review": {
+        "pending": "An der Scan-Station gebucht und wartet auf Prüfung. Ablehnen bringt die Ware mit einer zweiten Umlagerung zurück.",
+        "approved": "Bestätigt von {name}.",
+        "rejected": "Abgelehnt von {name} und rückgängig gemacht mit Umlagerung {transfer}."
+      }
     },
     "settings": {
       "orders": "Verkaufsaufträge müssen vor dem Versand freigegeben werden",
@@ -3756,8 +3790,30 @@
       "stockTransfers": "Umlagerungen müssen vor dem Versand genehmigt werden",
       "stockTransfersHelp": "Neue Umlagerungen warten auf Genehmigung, bevor sie als unterwegs oder abgeschlossen markiert werden können.",
       "adminsSelfApprove": "Administratoren können ihre eigenen Anfragen genehmigen",
-      "adminsSelfApproveHelp": "Niemand sonst kann eine selbst gestellte Anfrage genehmigen. Deaktivieren Sie dies, damit für Administratoren dieselbe Regel gilt."
-    }
+      "adminsSelfApproveHelp": "Niemand sonst kann eine selbst gestellte Anfrage genehmigen. Deaktivieren Sie dies, damit für Administratoren dieselbe Regel gilt.",
+      "stationMoves": "Umlagerungen an der Scan-Station",
+      "transfersBefore": "Vor der Buchung genehmigen",
+      "transfersBeforeHelp": "Eine Umlagerung an der Scan-Station wartet wie jede andere Umlagerung auf Genehmigung und wird gebucht, sobald sie genehmigt ist.",
+      "transfersReviewAfter": "Nach der Buchung prüfen (nur Umlagerungen an der Scan-Station)",
+      "transfersReviewAfterHelp": "Eine Umlagerung an der Scan-Station wird sofort gebucht und zur Prüfung vorgelegt. Bestätigen behält sie bei; Ablehnen bringt die Ware mit einer zweiten Umlagerung zurück. Umlagerungen von anderer Stelle warten weiterhin auf Genehmigung."
+    },
+    "kind": {
+      "review": "Prüfung"
+    },
+    "reviewHint": "An der Scan-Station gebucht. Bestätigen Sie sie oder lehnen Sie sie ab, um die Ware zurückzubringen.",
+    "reviewStatus": {
+      "pending": "Wartet auf Prüfung",
+      "approved": "Bestätigt",
+      "rejected": "Abgelehnt und rückgängig gemacht"
+    },
+    "reviewDecided": {
+      "approved": "Bestätigt von {name}",
+      "rejected": "Abgelehnt von {name} und rückgängig gemacht mit Umlagerung {transfer}"
+    },
+    "acknowledge": "Bestätigen",
+    "rejectAndReverse": "Ablehnen und rückgängig machen",
+    "confirmAcknowledge": "Bestätigung abschicken",
+    "confirmRejectAndReverse": "Ablehnen und Ware zurückbringen"
   },
   "cycleCounts": {
     "title": "Zeitpläne für permanente Inventur",
@@ -3927,6 +3983,9 @@
       "reasonPlaceholder": "Grund für Rückgabe oder Umtausch...",
       "notesOptional": "Notizen (optional)",
       "notesPlaceholder": "Zusätzliche Notizen...",
+      "notesVisibleHint": "Wird dem Kunden im Portal angezeigt.",
+      "internalNotes": "Interne Notizen (optional)",
+      "internalNotesHint": "Nur Mitarbeiter können diese sehen.",
       "selectItems": "Zurückzugebende Artikel auswählen",
       "ordered": "Bestellt: {count}",
       "alreadyReturned": "({count} bereits zurückgegeben)",
@@ -3965,6 +4024,9 @@
       "rejectWarning": "Durch das Ablehnen wird diese Retoure geschlossen. Dies kann nicht rückgängig gemacht werden.",
       "rejectReason": "Ablehnungsgrund",
       "rejectPlaceholder": "Warum wird diese Retoure abgelehnt?",
+      "customerNotes": "Für den Kunden sichtbare Notizen",
+      "internalNotes": "Interne Notizen (nur Mitarbeiter)",
+      "rejectReasonHint": "Der Kunde sieht diesen Grund im Portal.",
       "rejecting": "Wird abgelehnt..."
     }
   },
@@ -4163,6 +4225,8 @@
       "resend": "Einladung erneut senden",
       "revoke": "Zugang widerrufen",
       "confirmRevoke": "Portalzugang für {email} widerrufen? Die Person wird abgemeldet und kann sich ohne neue Einladung nicht mehr anmelden.",
+      "unlock": "Anmeldesperre aufheben",
+      "signInLimited": "Anmeldung nach zu vielen falschen Passwörtern pausiert. Browser, die sich schon einmal angemeldet haben, funktionieren weiter.",
       "empty": "Noch keine Portalkontakte.",
       "lastLogin": "Letzte Anmeldung {date}",
       "invited": "Eingeladen {date}",
@@ -4283,7 +4347,9 @@
       "confirmCancel": "Sind Sie sicher, dass Sie diese Umlagerung stornieren möchten?",
       "prepareTransfer": "Bestand reservieren",
       "shipTransfer": "Transfer versenden",
-      "receiveTransfer": "Transfer empfangen"
+      "receiveTransfer": "Transfer empfangen",
+      "reviewBanner": "Diese Umlagerung wurde an der Scan-Station sofort gebucht und wird nachträglich geprüft.",
+      "openReversal": "Umlagerung {transfer} öffnen"
     }
   },
   "tax": {
@@ -4606,7 +4672,12 @@
       "otherShipment": "In {shipment} kommissioniert",
       "batchSurplus": "Mehr als erfasst ({scanned} gescannt, {recorded} erfasst)",
       "documentChanged": "Dieses Dokument wurde nach Beginn der Prüfung geändert. Das Ergebnis vergleicht mit dem aktuellen Stand.",
-      "rescan": "Diese Einheiten rückgängig machen und neu scannen"
+      "rescan": "Diese Einheiten rückgängig machen und neu scannen",
+      "recordSerials": "Gescannte Seriennummern erfassen",
+      "freeSerial": "Nicht zugeordnet, kann erfasst werden",
+      "recordedSerial": "{serial} anstelle von {replaced} erfasst",
+      "recordedSerialAssigned": "{serial} erfasst",
+      "notRecorded": "Diese Seriennummern können nicht erfasst werden. Machen Sie ihre Scans rückgängig oder drücken Sie „Fertig“, um ohne Erfassen abzuschließen."
     },
     "workflows": {
       "receive": "Wareneingang",
@@ -4715,7 +4786,37 @@
       "actions": "Aktionen",
       "cancelSession": "Sitzung abbrechen",
       "cancelConfirm": "Die Sitzung {workflow} von {user} abbrechen? Bereits angewendete Änderungen bleiben bestehen.",
-      "cancelFailed": "Die Sitzung konnte nicht abgebrochen werden."
+      "cancelFailed": "Die Sitzung konnte nicht abgebrochen werden.",
+      "recordSerial": "Seriennummer erfassen",
+      "serialNumber": "Seriennummer"
+    },
+    "settings": {
+      "tab": "Scanstation",
+      "title": "Scanstation",
+      "description": "Was die Scanstation ändern darf, während sie Aufträge und Sendungen prüft.",
+      "verifySerialSubstitution": "Beim Prüfen gescannte freie Seriennummern erfassen",
+      "verifySerialSubstitutionHelp": "Wenn aktiv, kann eine beim Prüfen gescannte Seriennummer, die der Auftrag nicht hält, die aber frei ist, mit „Gescannte Seriennummern erfassen“ bei „Fertig“ auf der Auftragsposition erfasst werden. Sie ersetzt eine zugeordnete Seriennummer, die nicht gescannt wurde. Erfordert die Berechtigung, Produkte zu bearbeiten."
     }
+  },
+  "failedJobs": {
+    "title": "Fehlgeschlagene Jobs",
+    "hubDescription": "Fehlgeschlagene Hintergrundjobs erneut ausführen oder löschen.",
+    "description": "Fehlgeschlagene Hintergrundjobs der gesamten Installation.",
+    "view": "Fehlgeschlagene Jobs anzeigen",
+    "retention": "Fehlgeschlagene Jobs werden nach {days} Tagen gelöscht.",
+    "unsupported": "Diese Installation speichert fehlgeschlagene Jobs nicht in der Datenbank. Um sie erneut auszuführen, führen Sie auf dem Server Folgendes aus:",
+    "job": "Job",
+    "unknownJob": "Unbekannter Job",
+    "queue": "Warteschlange",
+    "failedAt": "Fehlgeschlagen am",
+    "error": "Fehler",
+    "retry": "Erneut versuchen",
+    "retryAll": "Alle erneut versuchen",
+    "cannotRetry": "Kann nicht erneut ausgeführt werden: Die Klasse ist nicht mehr vorhanden.",
+    "importAgain": "Kann nicht erneut ausgeführt werden: Ein fehlgeschlagener Import löscht seine hochgeladene Datei. Importieren Sie die Datei erneut.",
+    "confirmRetryAll": "Alle fehlgeschlagenen Jobs, bei denen das möglich ist, erneut ausführen?",
+    "confirmDelete": "Diesen fehlgeschlagenen Job löschen? Er kann danach nicht mehr ausgeführt werden.",
+    "emptyTitle": "Keine fehlgeschlagenen Jobs",
+    "emptyDescription": "Fehlgeschlagene Jobs werden hier aufgelistet."
   }
 }

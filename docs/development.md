@@ -7,7 +7,7 @@
 | Backend | Laravel 13 (PHP 8.4) |
 | Frontend | Inertia.js v3 + Vue 3 + Tailwind CSS |
 | Build | Vite 8 |
-| Database | SQLite (dev) / MySQL 8+ / PostgreSQL 13+ |
+| Database | SQLite (dev) / MySQL 8.4+ / MariaDB 10.11+ / PostgreSQL 15+ |
 | API | REST + GraphQL (Sanctum auth) |
 | Testing | PHPUnit + Playwright |
 | Architecture | Multi-tenant, plugin-ready |
@@ -18,7 +18,7 @@
 - Composer 2.x
 - Node.js 20.19+ or 22.12+ and npm (Vite 8)
 - Safari 16.4+, Chrome/Edge 111+, or Firefox 128+ for the web interface ([Tailwind CSS 4 browser requirements](https://tailwindcss.com/docs/compatibility))
-- MySQL 8.0+ or PostgreSQL 13+ (SQLite for development)
+- MySQL 8.4+, MariaDB 10.11+ or PostgreSQL 15+ (SQLite for development)
 - Redis (optional, recommended for production queues)
 
 ## Installation
@@ -73,6 +73,8 @@ php artisan queue:work  # Queue worker
    - Mail settings (for notifications)
    - Queue driver (recommend `redis` for production)
 
+   - With SQLite, the database runs in write-ahead-log mode (`DB_SQLITE_JOURNAL_MODE=wal`) with IMMEDIATE transactions (`DB_SQLITE_TRANSACTION_MODE`) and a 5 second busy timeout (`DB_SQLITE_BUSY_TIMEOUT`, in milliseconds), so a queue worker and web requests can write at the same time without "database is locked" errors. WAL does not work when the database file is on a network file system (NFS, SMB): set `DB_SQLITE_JOURNAL_MODE=delete` there. `DB_SQLITE_SYNCHRONOUS` defaults to `normal`. Stop the queue worker and `composer dev` before `php artisan migrate:fresh`, `db:wipe` or restoring a backup: each replaces or empties the database file, which a connection still open in WAL mode does not expect.
+
 2. Run `php artisan migrate` to create the database schema
 
 3. Run `npm run build` for production assets
@@ -100,5 +102,7 @@ php artisan app:update --check        # Check for updates
 php artisan app:update                # Perform update with backup
 php artisan app:update --backup       # Create manual backup
 php artisan app:update --list-backups # List backups
-php artisan app:update --restore=file # Restore from backup
+php artisan app:update --restore=file # Restore from backup (add --force with --no-interaction)
 ```
+
+`app:update` exits 0 when it did what was asked or there was nothing to do, 1 when it failed, and 2 when the updater refused to start (another update or restore running, one to recover first, too little disk space).

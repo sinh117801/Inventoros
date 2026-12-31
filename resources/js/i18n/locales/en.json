@@ -281,6 +281,7 @@
       "schedulerStale": "The scheduler last ran at {date}. Emails, webhooks, reorder alerts and scheduled reports are waiting.",
       "queueBacklog": "Queued jobs waiting more than 15 minutes: {count}. Emails and webhooks are not going out.",
       "failedJobs": "Background jobs that failed in the last 24 hours: {count}.",
+      "scheduledTaskFailing": "The scheduled task {task} keeps failing; it last failed at {date}. The application log has the error.",
       "help": "Check that the cron job runs php artisan schedule:run every minute. See the cPanel guide for details."
     },
     "atSellingPrice": "at selling price",
@@ -1633,7 +1634,7 @@
       "systemNotifications": "System Notifications",
       "systemNotificationsDesc": "Get notified about system updates and maintenance",
       "userActivityAlerts": "User Activity Alerts",
-      "userActivityAlertsDesc": "Email me when a user is added, a user is made an admin, or an account has 5 or more failed sign-ins in 15 minutes",
+      "userActivityAlertsDesc": "Email me when a user is added, a user is made an admin, or an account has 5 or more failed sign-ins, or 5 wrong passwords while signed in, within 15 minutes",
       "savePreferences": "Save Preferences",
       "userPreferences": "User Preferences",
       "theme": "Theme",
@@ -1711,9 +1712,13 @@
       "never": "Never",
       "revoke": "Revoke",
       "revokeConfirm": "Revoke the token \"{name}\"? Anything using it will stop working immediately.",
+      "revokeMinted": "{count} token created from it will be revoked too. | {count} tokens created from it will be revoked too.",
+      "mintedFrom": "Created from \"{name}\"",
       "empty": "You have no API tokens yet.",
       "newTokenTitle": "Your new API token",
       "newTokenHint": "Copy it now. For security it is shown only once and cannot be retrieved later.",
+      "newTokenExpires": "It expires on {date}.",
+      "newTokenNeverExpires": "It never expires.",
       "copy": "Copy",
       "copied": "Copied",
       "abilitiesCount": "{count} permission | {count} permissions",
@@ -2053,6 +2058,10 @@
         "plugin_deactivated": "Plugin deactivated",
         "plugin_deleted": "Plugin deleted",
         "auth_password_check_failed": "Wrong password when confirming identity",
+        "auth_password_check_locked": "Identity confirmation locked after wrong passwords",
+        "auth_sign_in_unlocked": "Sign-in limit cleared",
+        "two_factor_unlocked": "Two-factor lockout cleared",
+        "portal_sign_in_unlocked": "Customer portal sign-in limit cleared",
         "user_password_changed": "Password changed",
         "user_email_changed": "Sign-in email changed",
         "update_started": "Update started",
@@ -2067,8 +2076,11 @@
         "webhook_deleted": "Webhook deleted",
         "settings_shipping_changed": "Shipping settings changed",
         "settings_exchange_rates_changed": "Exchange rate settings changed",
+        "queue_failed_job_retried": "Failed job retried",
+        "queue_failed_job_deleted": "Failed job deleted",
         "serial_unreadable": "Verified without serial (unreadable)",
-        "serial_unreadable_undone": "Undid a verify without serial"
+        "serial_unreadable_undone": "Undid a verify without serial",
+        "serial_unreadable_resolved": "Serial recorded for a unit verified without it"
       },
       "subjects": {
         "Customer": "Customer",
@@ -2112,7 +2124,11 @@
         "roles_added": "Roles added",
         "roles_removed": "Roles removed",
         "warehouses_added": "Warehouses added",
-        "warehouses_removed": "Warehouses removed"
+        "warehouses_removed": "Warehouses removed",
+        "actor_email": "Actor email",
+        "actor_name": "Actor name",
+        "os_user": "Operating system user",
+        "host": "Host"
       }
     },
     "update": {
@@ -2183,7 +2199,19 @@
       "confirmRecoverUpdate": "Recover now? This restores the backup taken before the update started, files and database. Everything entered since {started} is lost.",
       "confirmRecoverRestore": "Recover now? This restores {file} again, files and database.",
       "confirmRecoverUp": "Recover now? No files had been changed, or the work had finished, so this only takes the site out of maintenance mode.",
-      "confirmDeleteRecordedBackup": "{file} is the backup the unfinished update or restore needs for recovery. Without it, Recover cannot restore the site. Delete it anyway?"
+      "confirmDeleteRecordedBackup": "{file} is the backup the unfinished update or restore needs for recovery. Without it, Recover cannot restore the site. Delete it anyway?",
+      "schedulerPhp": "Scheduler PHP: {version}",
+      "schedulerPhpUnknown": "Scheduler PHP: not known yet (the scheduler has not run)",
+      "webPhp": "Web server PHP: {version}",
+      "phpMismatch": "The scheduler runs PHP {scheduler} and the web server runs PHP {web}. Point the cron entry at the same PHP version: the scheduler runs scheduled tasks with it.",
+      "handedOff": "The scheduler starts the update within a minute. This page follows it; you can close it.",
+      "runningInRequest": "The scheduler did not start the update within 3 minutes, so it now runs in this request.",
+      "phpMismatchUpdates": "Until they match, updates run in the browser request instead of the scheduler.",
+      "waitingTitle": "An update is waiting for the scheduler",
+      "waitingBody": "{name} handed an update to the scheduler, which should start it within a minute. If it has not started after {minutes} minutes, withdraw it and install the update again.",
+      "withdraw": "Withdraw",
+      "withdrawing": "Withdrawing...",
+      "withdrawFailed": "Could not withdraw the update."
     },
     "createRole": "Create Role",
     "createUser": "Create User",
@@ -2630,6 +2658,7 @@
       "databaseInstalled": "Database installed.",
       "unfinishedInstall": "The database already has tables, probably from an earlier installation that did not finish, and installing on top of them failed: {error}",
       "adminCreated": "Admin account created.",
+      "envNotWritten": "The admin account was created, but the .env file could not be updated: {error}. Set SESSION_DRIVER, CACHE_STORE and QUEUE_CONNECTION to database, APP_ENV to production, APP_DEBUG to false and INVENTOROS_INSTALLED to true in .env, then sign in.",
       "locked": "Unlock the installer with the setup token first.",
       "invalidToken": "That setup token is not correct.",
       "unlocked": "Installer unlocked."
@@ -3606,7 +3635,12 @@
       "needed": "This needs approval before it can go ahead. Submit it when it is ready.",
       "pending": "Waiting for an approver. It cannot be changed or sent until then.",
       "approved": "Approved by {name}.",
-      "rejected": "Rejected by {name}."
+      "rejected": "Rejected by {name}.",
+      "review": {
+        "pending": "Booked at the scan station and waiting for review. Rejecting it moves the goods back with a second transfer.",
+        "approved": "Acknowledged by {name}.",
+        "rejected": "Rejected by {name} and reversed by transfer {transfer}."
+      }
     },
     "settings": {
       "tab": "Approvals",
@@ -3627,8 +3661,30 @@
       "orders": "Sales orders need approval before they ship",
       "ordersHelp": "New orders wait for approval. They can be processed, but not shipped or delivered, until someone with the approve orders permission approves them. When this is off, orders never wait for approval.",
       "adminsSelfApprove": "Admins can approve their own requests",
-      "adminsSelfApproveHelp": "Nobody else can approve a request they raised. Turn this off to hold admins to the same rule."
-    }
+      "adminsSelfApproveHelp": "Nobody else can approve a request they raised. Turn this off to hold admins to the same rule.",
+      "stationMoves": "Scan station moves",
+      "transfersBefore": "Approve before the move is booked",
+      "transfersBeforeHelp": "A move made at the scan station waits for approval like any other transfer and is booked when it is approved.",
+      "transfersReviewAfter": "Review after the move (scan station moves only)",
+      "transfersReviewAfterHelp": "A move made at the scan station is booked at once and raised for review. Acknowledging it keeps it; rejecting it moves the goods back with a second transfer. Transfers made anywhere else still wait for approval."
+    },
+    "kind": {
+      "review": "Review"
+    },
+    "reviewHint": "Booked at the scan station. Acknowledge it, or reject it to move the goods back.",
+    "reviewStatus": {
+      "pending": "Waiting for review",
+      "approved": "Acknowledged",
+      "rejected": "Rejected and reversed"
+    },
+    "reviewDecided": {
+      "approved": "Acknowledged by {name}",
+      "rejected": "Rejected by {name} and reversed by transfer {transfer}"
+    },
+    "acknowledge": "Acknowledge",
+    "rejectAndReverse": "Reject and reverse",
+    "confirmAcknowledge": "Confirm acknowledgement",
+    "confirmRejectAndReverse": "Reject and move the goods back"
   },
   "stockAudits": {
     "history": {
@@ -3927,6 +3983,9 @@
       "reasonPlaceholder": "Reason for return or exchange...",
       "notesOptional": "Notes (optional)",
       "notesPlaceholder": "Additional notes...",
+      "notesVisibleHint": "Shown to the customer in the portal.",
+      "internalNotes": "Internal notes (optional)",
+      "internalNotesHint": "Only staff can see these.",
       "selectItems": "Select Items to Return",
       "ordered": "Ordered: {count}",
       "alreadyReturned": "({count} already returned)",
@@ -3965,6 +4024,9 @@
       "rejectWarning": "Rejecting closes this return. This cannot be undone.",
       "rejectReason": "Reason for rejection",
       "rejectPlaceholder": "Why is this return being rejected?",
+      "customerNotes": "Notes shown to the customer",
+      "internalNotes": "Internal notes (staff only)",
+      "rejectReasonHint": "The customer sees this reason in the portal.",
       "rejecting": "Rejecting..."
     }
   },
@@ -4163,6 +4225,8 @@
       "resend": "Resend invitation",
       "revoke": "Revoke access",
       "confirmRevoke": "Revoke portal access for {email}? They will be signed out and cannot sign in again unless invited.",
+      "unlock": "Clear sign-in limit",
+      "signInLimited": "Sign-in paused after too many wrong passwords. Browsers that have signed in before still work.",
       "empty": "No portal contacts yet.",
       "lastLogin": "Last sign-in {date}",
       "invited": "Invited {date}",
@@ -4283,7 +4347,9 @@
       "confirmCancel": "Are you sure you want to cancel this transfer?",
       "prepareTransfer": "Prepare stock",
       "shipTransfer": "Ship transfer",
-      "receiveTransfer": "Receive transfer"
+      "receiveTransfer": "Receive transfer",
+      "reviewBanner": "This move was booked at the scan station as it happened and is reviewed afterwards.",
+      "openReversal": "Open transfer {transfer}"
     }
   },
   "tax": {
@@ -4606,7 +4672,12 @@
       "otherShipment": "Picked into {shipment}",
       "batchSurplus": "More than recorded (scanned {scanned}, recorded {recorded})",
       "documentChanged": "This document changed after the check started. The result compares with it as it is now.",
-      "rescan": "Undo and rescan these units"
+      "rescan": "Undo and rescan these units",
+      "recordSerials": "Record scanned serials",
+      "freeSerial": "Not allocated, can be recorded",
+      "recordedSerial": "Recorded {serial} in place of {replaced}",
+      "recordedSerialAssigned": "Recorded {serial}",
+      "notRecorded": "These serials cannot be recorded. Undo their scans, or press Done to finish without recording."
     },
     "workflows": {
       "receive": "Receive",
@@ -4715,7 +4786,37 @@
       "actions": "Actions",
       "cancelSession": "Cancel session",
       "cancelConfirm": "Cancel the {workflow} session started by {user}? Changes it already applied stay as they are.",
-      "cancelFailed": "The session could not be cancelled."
+      "cancelFailed": "The session could not be cancelled.",
+      "recordSerial": "Record serial",
+      "serialNumber": "Serial number"
+    },
+    "settings": {
+      "tab": "Scan station",
+      "title": "Scan station",
+      "description": "What the scan station may change while it checks orders and shipments.",
+      "verifySerialSubstitution": "Record free serials scanned at Verify",
+      "verifySerialSubstitutionHelp": "When on, a serial scanned at Verify that the order does not hold, but that is free, can be recorded on its order line with Record scanned serials on Done. It replaces an assigned serial that was not scanned. Needs permission to edit products."
     }
+  },
+  "failedJobs": {
+    "title": "Failed jobs",
+    "hubDescription": "Retry or delete background jobs that failed.",
+    "description": "Background jobs that failed, for the whole installation.",
+    "view": "View failed jobs",
+    "retention": "Failed jobs are deleted after {days} days.",
+    "unsupported": "This installation does not keep failed jobs in the database. To retry them, run this on the server:",
+    "job": "Job",
+    "unknownJob": "Unknown job",
+    "queue": "Queue",
+    "failedAt": "Failed at",
+    "error": "Error",
+    "retry": "Retry",
+    "retryAll": "Retry all",
+    "cannotRetry": "Cannot be retried: its class no longer exists.",
+    "importAgain": "Cannot be retried: a failed import deletes its uploaded file. Import the file again.",
+    "confirmRetryAll": "Retry every failed job that can be retried?",
+    "confirmDelete": "Delete this failed job? It cannot be retried afterwards.",
+    "emptyTitle": "No failed jobs",
+    "emptyDescription": "Jobs that fail will be listed here."
   }
 }

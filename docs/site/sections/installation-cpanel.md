@@ -13,7 +13,7 @@ The cPanel release packages are specially built and include:
 
 - Access to your cPanel control panel
 - PHP 8.4.1 or newer enabled for your domain (8.4 and 8.5), with the extensions listed in [Getting Started](getting-started#system-requirements)
-- A MySQL database available (PostgreSQL also works if your host offers it)
+- A MySQL 8.4+ or MariaDB 10.11+ database available (PostgreSQL 15+ also works if your host offers it). cPanel shows the server version on its home page under Server Information.
 - SSH access (recommended) or the cPanel Terminal
 - At least 512MB of disk space
 
@@ -162,7 +162,17 @@ In cPanel, open Cron Jobs and add the scheduler. It is required. It runs every m
 
 Replace `/home/username/inventoros` with the folder that contains `artisan`, and keep `QUEUE_CONNECTION=database` in `.env`. If your host does not allow cron at all, set `QUEUE_CONNECTION=sync` so jobs run inside the web request instead; pages that send email or webhooks will be slower, and scheduled reports, cycle counts and shipment tracking will not run.
 
+The scheduler also runs updates started on the Updates page: they start within a minute in the cron entry's PHP, which has no web time limit. Make sure the cron entry uses the same PHP version as the website (the Updates page shows both and warns when they differ; on cPanel the full path is often like `/opt/cpanel/ea-php84/root/usr/bin/php`). While they differ, or the scheduler has not run in the last 3 minutes, updates run in the browser request instead.
+
 When the app reports that an email was sent, it has been queued. It is delivered the next time the queue is processed, within about a minute.
+
+Administrators see a warning on the dashboard when the scheduler has stopped, queued jobs are piling up or failing, or a scheduled task has failed three runs in a row (or has not succeeded for three of its intervals). The warning names the task; the application log (`storage/logs`) has the error. A passing run clears it.
+
+The scheduler also deletes failed queue jobs older than 30 days every night (set `QUEUE_FAILED_PRUNE_HOURS` in `.env` to change that) and expired rows of the database cache.
+
+A job that fails for good can be retried or deleted under Settings, then **Failed jobs**, without shell access. See [Failed background jobs](updates#failed-background-jobs).
+
+Product, order and user exports from the Import/Export page are written to the file a row at a time, so the memory they need does not grow with the number of rows: a 50,000-line order export finishes within a 192 MB PHP memory limit. Imports, report exports and the activity log export still hold the whole spreadsheet in memory. `EXCEL_CACHE_DRIVER=batch` in `.env` moves their cells to files in `storage/framework/cache/excel` instead, but writes one file per cell above 60,000, which can use up a hosting account's inode quota and run past the job's 10-minute timeout. Leave it off (`EXCEL_CACHE_DRIVER=memory`) unless you know the account has room; `EXCEL_CACHE_STORAGE` names another cache store. `php artisan exports:prune`, run nightly by the scheduler, deletes cell files left for more than a day.
 
 ### Step 8: Enable HTTPS
 
@@ -196,6 +206,7 @@ For addon domains, if your addon domain points to `~/yourdomain.com`:
 - Assets not loading (CSS / JS broken). Ensure the `build/` folder was uploaded to `public_html` and `.htaccess` is present. Check that `APP_URL` matches your domain.
 - Database connection failed. Verify the credentials in `.env`. Test the same credentials in phpMyAdmin. Ensure the database user has privileges.
 - "Table already exists" when the web installer creates the tables. An earlier attempt stopped part-way (for example at the host's PHP time limit). The installer lifts the limit where the host allows it; on the database step it now offers **Reset database and install**, which deletes every table in that database and starts again. Only use it on a database that holds nothing but Inventoros. From SSH, `php artisan migrate --force` resumes after the last completed migration.
+- The last installer step says the admin account was created but `.env` could not be updated. The installation is finished; only the settings file was not written (usually its permissions). Edit `~/inventoros/.env` in File Manager: set `SESSION_DRIVER`, `CACHE_STORE` and `QUEUE_CONNECTION` to `database`, `APP_ENV` to `production`, `APP_DEBUG` to `false`, and add `INVENTOROS_INSTALLED=true`, then sign in. The installer writes `.env` through a temporary file in the same folder, so a failed write never leaves it half-written.
 - PHP version issues, or the page says "Inventoros requires PHP 8.4.1 or newer". In cPanel, open MultiPHP Manager or Select PHP Version and ensure PHP 8.4 (8.4.1 or newer) is selected for your domain.
 - Storage link issues. If uploaded files are not accessible, verify the symlink with `ls -la ~/public_html/storage` and recreate it if needed.
 

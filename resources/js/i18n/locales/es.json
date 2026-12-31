@@ -447,6 +447,7 @@
       "schedulerStale": "El programador se ejecutó por última vez el {date}. Los correos, webhooks, alertas de reposición e informes programados están en espera.",
       "queueBacklog": "Trabajos en cola esperando más de 15 minutos: {count}. Los correos y webhooks no se están enviando.",
       "failedJobs": "Trabajos en segundo plano que fallaron en las últimas 24 horas: {count}.",
+      "scheduledTaskFailing": "La tarea programada {task} sigue fallando; el último fallo fue el {date}. El registro de la aplicación contiene el error.",
       "help": "Compruebe que la tarea cron ejecuta php artisan schedule:run cada minuto. Consulte la guía de cPanel para más detalles."
     },
     "description": "Resumen del inventario, los pedidos y las prioridades de reabastecimiento.",
@@ -1762,7 +1763,7 @@
       "systemNotifications": "Notificaciones del sistema",
       "systemNotificationsDesc": "Recibir notificaciones sobre actualizaciones y mantenimiento del sistema",
       "userActivityAlerts": "Alertas de actividad de usuarios",
-      "userActivityAlertsDesc": "Enviarme un correo cuando se agregue un usuario, un usuario pase a ser administrador o una cuenta tenga 5 o más inicios de sesión fallidos en 15 minutos",
+      "userActivityAlertsDesc": "Enviarme un correo cuando se agregue un usuario, un usuario pase a ser administrador o una cuenta tenga en 15 minutos 5 o más inicios de sesión fallidos, o 5 contraseñas incorrectas con la sesión iniciada",
       "savePreferences": "Guardar preferencias",
       "userPreferences": "Preferencias del usuario",
       "theme": "Tema",
@@ -1840,9 +1841,13 @@
       "never": "Nunca",
       "revoke": "Revocar",
       "revokeConfirm": "¿Revocar el token \"{name}\"? Todo lo que lo use dejará de funcionar de inmediato.",
+      "revokeMinted": "También se revocará {count} token creado a partir de él. | También se revocarán {count} tokens creados a partir de él.",
+      "mintedFrom": "Creado a partir de \"{name}\"",
       "empty": "Aún no tienes tokens de API.",
       "newTokenTitle": "Tu nuevo token de API",
       "newTokenHint": "Cópialo ahora. Por seguridad, solo se muestra una vez y no se puede recuperar después.",
+      "newTokenExpires": "Caduca el {date}.",
+      "newTokenNeverExpires": "No caduca nunca.",
       "copy": "Copiar",
       "copied": "Copiado",
       "abilitiesCount": "{count} permiso | {count} permisos",
@@ -2157,6 +2162,10 @@
         "plugin_deactivated": "Plugin desactivado",
         "plugin_deleted": "Plugin eliminado",
         "auth_password_check_failed": "Contraseña incorrecta al confirmar la identidad",
+        "auth_password_check_locked": "Confirmación de identidad bloqueada tras contraseñas incorrectas",
+        "auth_sign_in_unlocked": "Límite de inicio de sesión restablecido",
+        "two_factor_unlocked": "Bloqueo de dos factores retirado",
+        "portal_sign_in_unlocked": "Límite de inicio de sesión del portal de clientes restablecido",
         "user_password_changed": "Contraseña cambiada",
         "user_email_changed": "Correo de inicio de sesión cambiado",
         "update_started": "Actualización iniciada",
@@ -2171,8 +2180,11 @@
         "webhook_deleted": "Webhook eliminado",
         "settings_shipping_changed": "Ajustes de envío modificados",
         "settings_exchange_rates_changed": "Ajustes de tipos de cambio modificados",
+        "queue_failed_job_retried": "Trabajo fallido reintentado",
+        "queue_failed_job_deleted": "Trabajo fallido eliminado",
         "serial_unreadable": "Verificado sin número de serie (ilegible)",
-        "serial_unreadable_undone": "Verificación sin número de serie deshecha"
+        "serial_unreadable_undone": "Verificación sin número de serie deshecha",
+        "serial_unreadable_resolved": "Número de serie registrado para una unidad verificada sin él"
       },
       "subjects": {
         "Customer": "Cliente",
@@ -2241,7 +2253,11 @@
         "roles_added": "Roles añadidos",
         "roles_removed": "Roles retirados",
         "warehouses_added": "Almacenes añadidos",
-        "warehouses_removed": "Almacenes retirados"
+        "warehouses_removed": "Almacenes retirados",
+        "actor_email": "Correo del autor",
+        "actor_name": "Nombre del autor",
+        "os_user": "Usuario del sistema operativo",
+        "host": "Servidor"
       }
     },
     "update": {
@@ -2312,7 +2328,19 @@
       "confirmRecoverUpdate": "¿Recuperar ahora? Se restaurará la copia de seguridad hecha antes de la actualización, archivos y base de datos. Se perderá todo lo introducido desde el {started}.",
       "confirmRecoverRestore": "¿Recuperar ahora? Se restaurará {file} de nuevo, archivos y base de datos.",
       "confirmRecoverUp": "¿Recuperar ahora? No se había cambiado ningún archivo o el proceso ya había terminado, así que solo se sacará el sitio del modo de mantenimiento.",
-      "confirmDeleteRecordedBackup": "{file} es la copia de seguridad que necesita la actualización o restauración sin terminar para recuperarse. Sin ella, Recuperar no puede restaurar el sitio. ¿Eliminarla de todos modos?"
+      "confirmDeleteRecordedBackup": "{file} es la copia de seguridad que necesita la actualización o restauración sin terminar para recuperarse. Sin ella, Recuperar no puede restaurar el sitio. ¿Eliminarla de todos modos?",
+      "schedulerPhp": "PHP del programador: {version}",
+      "schedulerPhpUnknown": "PHP del programador: aún desconocido (el programador no se ha ejecutado)",
+      "webPhp": "PHP del servidor web: {version}",
+      "phpMismatch": "El programador usa PHP {scheduler} y el servidor web PHP {web}. Configure la entrada de cron con la misma versión de PHP: el programador ejecuta las tareas programadas con ella.",
+      "handedOff": "El programador inicia la actualización en menos de un minuto. Esta página la sigue; puede cerrarla.",
+      "runningInRequest": "El programador no inició la actualización en 3 minutos, así que ahora se ejecuta en esta solicitud.",
+      "phpMismatchUpdates": "Mientras no coincidan, las actualizaciones se ejecutan en la solicitud del navegador en lugar del programador.",
+      "waitingTitle": "Una actualización espera al programador",
+      "waitingBody": "{name} entregó una actualización al programador, que debería iniciarla en menos de un minuto. Si no ha empezado tras {minutes} minutos, retírela e instale la actualización de nuevo.",
+      "withdraw": "Retirar",
+      "withdrawing": "Retirando...",
+      "withdrawFailed": "No se pudo retirar la actualización."
     },
     "createRole": "Crear rol",
     "createUser": "Crear usuario",
@@ -2759,6 +2787,7 @@
       "databaseInstalled": "Base de datos instalada.",
       "unfinishedInstall": "La base de datos ya tiene tablas, probablemente de una instalación anterior que no terminó, y la instalación sobre ellas falló: {error}",
       "adminCreated": "Cuenta de administrador creada.",
+      "envNotWritten": "La cuenta de administrador se creó, pero no se pudo actualizar el archivo .env: {error}. En .env, establezca SESSION_DRIVER, CACHE_STORE y QUEUE_CONNECTION en database, APP_ENV en production, APP_DEBUG en false e INVENTOROS_INSTALLED en true, y luego inicie sesión.",
       "locked": "Primero desbloquee el instalador con el token de configuración.",
       "invalidToken": "Ese token de configuración no es correcto.",
       "unlocked": "Instalador desbloqueado."
@@ -3735,7 +3764,12 @@
       "needed": "Esto necesita aprobación antes de continuar. Envíalo cuando esté listo.",
       "pending": "Esperando a un aprobador. Hasta entonces no se puede modificar ni enviar.",
       "approved": "Aprobado por {name}.",
-      "rejected": "Rechazado por {name}."
+      "rejected": "Rechazado por {name}.",
+      "review": {
+        "pending": "Registrado en la estación de escaneo y esperando revisión. Rechazarlo devuelve la mercancía con una segunda transferencia.",
+        "approved": "Confirmado por {name}.",
+        "rejected": "Rechazado por {name} y revertido con la transferencia {transfer}."
+      }
     },
     "settings": {
       "orders": "Los pedidos de venta requieren aprobación antes de enviarse",
@@ -3756,8 +3790,30 @@
       "stockTransfers": "Las transferencias de stock necesitan aprobación antes de enviarse",
       "stockTransfersHelp": "Las nuevas transferencias esperan aprobación antes de poder marcarse en tránsito o completarse.",
       "adminsSelfApprove": "Los administradores pueden aprobar sus propias solicitudes",
-      "adminsSelfApproveHelp": "Nadie más puede aprobar una solicitud que haya creado. Desactiva esta opción para aplicar la misma regla a los administradores."
-    }
+      "adminsSelfApproveHelp": "Nadie más puede aprobar una solicitud que haya creado. Desactiva esta opción para aplicar la misma regla a los administradores.",
+      "stationMoves": "Movimientos de la estación de escaneo",
+      "transfersBefore": "Aprobar antes de registrar el movimiento",
+      "transfersBeforeHelp": "Un movimiento hecho en la estación de escaneo espera aprobación como cualquier otra transferencia y se registra cuando se aprueba.",
+      "transfersReviewAfter": "Revisar después del movimiento (solo movimientos de la estación de escaneo)",
+      "transfersReviewAfterHelp": "Un movimiento hecho en la estación de escaneo se registra de inmediato y se envía a revisión. Confirmarlo lo mantiene; rechazarlo devuelve la mercancía con una segunda transferencia. Las transferencias hechas en cualquier otro lugar siguen esperando aprobación."
+    },
+    "kind": {
+      "review": "Revisión"
+    },
+    "reviewHint": "Registrado en la estación de escaneo. Confírmelo, o rechácelo para devolver la mercancía.",
+    "reviewStatus": {
+      "pending": "Esperando revisión",
+      "approved": "Confirmado",
+      "rejected": "Rechazado y revertido"
+    },
+    "reviewDecided": {
+      "approved": "Confirmado por {name}",
+      "rejected": "Rechazado por {name} y revertido con la transferencia {transfer}"
+    },
+    "acknowledge": "Confirmar",
+    "rejectAndReverse": "Rechazar y revertir",
+    "confirmAcknowledge": "Confirmar revisión",
+    "confirmRejectAndReverse": "Rechazar y devolver la mercancía"
   },
   "cycleCounts": {
     "title": "Programaciones de conteo cíclico",
@@ -3927,6 +3983,9 @@
       "reasonPlaceholder": "Motivo de la devolución o el cambio...",
       "notesOptional": "Notas (opcional)",
       "notesPlaceholder": "Notas adicionales...",
+      "notesVisibleHint": "Se muestra al cliente en el portal.",
+      "internalNotes": "Notas internas (opcional)",
+      "internalNotesHint": "Solo el personal puede verlas.",
       "selectItems": "Selecciona los artículos a devolver",
       "ordered": "Pedido: {count}",
       "alreadyReturned": "({count} ya devueltos)",
@@ -3965,6 +4024,9 @@
       "rejectWarning": "Al rechazarla, esta devolución se cierra. No se puede deshacer.",
       "rejectReason": "Motivo del rechazo",
       "rejectPlaceholder": "¿Por qué se rechaza esta devolución?",
+      "customerNotes": "Notas visibles para el cliente",
+      "internalNotes": "Notas internas (solo personal)",
+      "rejectReasonHint": "El cliente ve este motivo en el portal.",
       "rejecting": "Rechazando..."
     }
   },
@@ -4163,6 +4225,8 @@
       "resend": "Reenviar invitación",
       "revoke": "Revocar acceso",
       "confirmRevoke": "¿Revocar el acceso al portal de {email}? Se cerrará su sesión y no podrá volver a iniciarla a menos que se le invite.",
+      "unlock": "Quitar límite de inicio de sesión",
+      "signInLimited": "Inicio de sesión en pausa tras demasiadas contraseñas incorrectas. Los navegadores que ya iniciaron sesión siguen funcionando.",
       "empty": "Aún no hay contactos del portal.",
       "lastLogin": "Último inicio de sesión: {date}",
       "invited": "Invitado el {date}",
@@ -4283,7 +4347,9 @@
       "confirmCancel": "¿Estás seguro de que deseas cancelar esta transferencia?",
       "prepareTransfer": "Preparar existencias",
       "shipTransfer": "Enviar transferencia",
-      "receiveTransfer": "Recibir transferencia"
+      "receiveTransfer": "Recibir transferencia",
+      "reviewBanner": "Este movimiento se registró en la estación de escaneo en el momento y se revisa después.",
+      "openReversal": "Abrir la transferencia {transfer}"
     }
   },
   "tax": {
@@ -4606,7 +4672,12 @@
       "otherShipment": "Preparado en {shipment}",
       "batchSurplus": "Más de lo registrado ({scanned} escaneados, {recorded} registrados)",
       "documentChanged": "Este documento cambió después de empezar la verificación. El resultado lo compara con su versión actual.",
-      "rescan": "Deshaz y vuelve a escanear estas unidades"
+      "rescan": "Deshaz y vuelve a escanear estas unidades",
+      "recordSerials": "Registrar números de serie escaneados",
+      "freeSerial": "No asignado, se puede registrar",
+      "recordedSerial": "{serial} registrado en lugar de {replaced}",
+      "recordedSerialAssigned": "{serial} registrado",
+      "notRecorded": "Estos números de serie no se pueden registrar. Deshaz sus escaneos o pulsa Hecho para terminar sin registrar."
     },
     "workflows": {
       "receive": "Recibir",
@@ -4715,7 +4786,37 @@
       "actions": "Acciones",
       "cancelSession": "Cancelar sesión",
       "cancelConfirm": "¿Cancelar la sesión de {workflow} iniciada por {user}? Los cambios que ya aplicó se mantienen.",
-      "cancelFailed": "No se pudo cancelar la sesión."
+      "cancelFailed": "No se pudo cancelar la sesión.",
+      "recordSerial": "Registrar número de serie",
+      "serialNumber": "Número de serie"
+    },
+    "settings": {
+      "tab": "Estación de escaneo",
+      "title": "Estación de escaneo",
+      "description": "Qué puede cambiar la estación de escaneo mientras verifica pedidos y envíos.",
+      "verifySerialSubstitution": "Registrar números de serie libres escaneados al verificar",
+      "verifySerialSubstitutionHelp": "Si está activado, un número de serie escaneado al verificar que el pedido no tiene, pero que está libre, se puede registrar en su línea del pedido con Registrar números de serie escaneados al pulsar Hecho. Sustituye a un número de serie asignado que no se escaneó. Requiere permiso para editar productos."
     }
+  },
+  "failedJobs": {
+    "title": "Trabajos fallidos",
+    "hubDescription": "Reintenta o elimina los trabajos en segundo plano que fallaron.",
+    "description": "Trabajos en segundo plano que fallaron, de toda la instalación.",
+    "view": "Ver trabajos fallidos",
+    "retention": "Los trabajos fallidos se eliminan después de {days} días.",
+    "unsupported": "Esta instalación no guarda los trabajos fallidos en la base de datos. Para reintentarlos, ejecuta esto en el servidor:",
+    "job": "Trabajo",
+    "unknownJob": "Trabajo desconocido",
+    "queue": "Cola",
+    "failedAt": "Falló el",
+    "error": "Error",
+    "retry": "Reintentar",
+    "retryAll": "Reintentar todos",
+    "cannotRetry": "No se puede reintentar: su clase ya no existe.",
+    "importAgain": "No se puede reintentar: una importación fallida elimina el archivo subido. Vuelve a importar el archivo.",
+    "confirmRetryAll": "¿Reintentar todos los trabajos fallidos que se puedan reintentar?",
+    "confirmDelete": "¿Eliminar este trabajo fallido? Después no se podrá reintentar.",
+    "emptyTitle": "No hay trabajos fallidos",
+    "emptyDescription": "Los trabajos que fallen aparecerán aquí."
   }
 }

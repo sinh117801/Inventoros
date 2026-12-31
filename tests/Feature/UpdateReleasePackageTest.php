@@ -437,6 +437,30 @@ final class UpdateReleasePackageTest extends TestCase
         $this->assertSame('1.0.8', File::get($this->base.'/VERSION'));
     }
 
+    public function test_the_update_is_refused_before_maintenance_mode_when_version_is_read_only(): void
+    {
+        // VERSION is written last; finding out then leaves the new files
+        // installed under the old version number.
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            $this->markTestSkipped('Needs a non-root user.');
+        }
+
+        $this->fakeGitHub($this->makeRelease());
+        chmod($this->base.'/VERSION', 0444);
+
+        try {
+            $result = $this->updater()->update();
+        } finally {
+            chmod($this->base.'/VERSION', 0644);
+        }
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString($this->base.'/VERSION cannot be written', $result['message']);
+        $this->assertNotContains('down', $this->artisanCalls);
+        $this->assertSame('<?php // old kept', File::get($this->base.'/app/Kept.php'));
+        $this->assertSame('1.0.8', File::get($this->base.'/VERSION'));
+    }
+
     public function test_writable_paths_pass_the_preflight_and_read_only_ones_are_listed(): void
     {
         if (PHP_OS_FAMILY === 'Windows' || (function_exists('posix_geteuid') && posix_geteuid() === 0)) {
@@ -592,6 +616,16 @@ final class UpdateReleasePackageTest extends TestCase
         $this->assertFalse($result['success']);
         $this->assertStringContainsString('disk full', $result['message']);
         $this->assertTempIsEmpty();
+    }
+
+    public function test_a_backup_sweeps_stray_database_dumps_of_interrupted_backups(): void
+    {
+        $backups = Mockery::mock(BackupService::class);
+        $backups->shouldReceive('removeStrayDatabaseDumps')->once()->with(UpdateService::STALE_TEMP_SECONDS)->andReturn([]);
+        $backups->shouldReceive('createBackup')->once()->andReturn($this->root.'/backup.zip');
+        $backups->shouldReceive('lastDatabaseBackupMethod')->andReturn('php-dump');
+
+        $this->assertSame($this->root.'/backup.zip', $this->updater($backups)->createBackup());
     }
 
     public function test_an_update_sweeps_stale_leftovers_of_earlier_runs_only(): void

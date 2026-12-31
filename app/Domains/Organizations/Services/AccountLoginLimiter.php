@@ -24,14 +24,35 @@ final class AccountLoginLimiter
 
     public const DECAY_SECONDS = 3600;
 
-    public function tooManyFailures(?string $email): bool
+    /**
+     * @param  string  $prefix  The cache key prefix, which names the set of
+     *                          accounts the budget is kept for (staff by
+     *                          default; see forPortal()).
+     */
+    public function __construct(private readonly string $prefix = 'login-account:') {}
+
+    /**
+     * The same budget for one organization's customer portal contacts, kept
+     * under its own keys: a contact never shares a budget with a staff user,
+     * or with a contact at another organization, who has the same email.
+     */
+    public static function forPortal(int $organizationId): self
     {
-        return RateLimiter::tooManyAttempts($this->key($email), self::MAX_FAILURES);
+        return new self('portal-login-account:'.$organizationId.':');
     }
 
-    public function recordFailure(?string $email): void
+    /**
+     * Count one sign-in attempt for $email, before its password is checked,
+     * and say whether it is still within the budget. Counting first means
+     * requests sent in parallel cannot all pass the check before the first
+     * failure is recorded (the increment is atomic on the database and
+     * Redis cache stores). A successful sign-in clears the count, so only
+     * failures use the budget up. Attempts over the budget are counted too,
+     * but they never extend the window.
+     */
+    public function countAttempt(?string $email): bool
     {
-        RateLimiter::hit($this->key($email), self::DECAY_SECONDS);
+        return RateLimiter::hit($this->key($email), self::DECAY_SECONDS) <= self::MAX_FAILURES;
     }
 
     public function clear(?string $email): void
@@ -42,6 +63,15 @@ final class AccountLoginLimiter
     public function secondsUntilAvailable(?string $email): int
     {
         return max(1, RateLimiter::availableIn($this->key($email)));
+    }
+
+    /**
+     * Whether the budget for $email is spent, without counting an attempt.
+     * (A count whose window has already ended is dropped on the way.)
+     */
+    public function isSpent(?string $email): bool
+    {
+        return RateLimiter::tooManyAttempts($this->key($email), self::MAX_FAILURES);
     }
 
     /**
@@ -63,6 +93,6 @@ final class AccountLoginLimiter
 
     private function key(?string $email): string
     {
-        return 'login-account:'.sha1(mb_strtolower(trim((string) $email)));
+        return $this->prefix.sha1(mb_strtolower(trim((string) $email)));
     }
 }

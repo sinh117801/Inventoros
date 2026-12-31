@@ -447,6 +447,7 @@
       "schedulerStale": "Zamanlayıcı en son {date} tarihinde çalıştı. E-postalar, webhook'lar, yeniden sipariş uyarıları ve zamanlanmış raporlar bekliyor.",
       "queueBacklog": "15 dakikadan uzun süredir kuyrukta bekleyen işler: {count}. E-postalar ve webhook'lar gönderilmiyor.",
       "failedJobs": "Son 24 saatte başarısız olan arka plan işleri: {count}.",
+      "scheduledTaskFailing": "Zamanlanmış görev {task} başarısız olmaya devam ediyor, en son {date}. Hata uygulama günlüğünde.",
       "help": "Cron işinin her dakika php artisan schedule:run çalıştırdığını kontrol edin. Ayrıntılar için cPanel kılavuzuna bakın."
     },
     "description": "Envanter, siparişler ve yeniden sipariş önceliklerine genel bakış.",
@@ -1762,7 +1763,7 @@
       "systemNotifications": "Sistem Bildirimleri",
       "systemNotificationsDesc": "Sistem güncellemeleri ve bakım hakkında bildirim alın",
       "userActivityAlerts": "Kullanıcı Etkinliği Uyarıları",
-      "userActivityAlertsDesc": "Bir kullanıcı eklendiğinde, bir kullanıcı yönetici yapıldığında veya bir hesapta 15 dakika içinde 5 ya da daha fazla başarısız giriş olduğunda bana e-posta gönder",
+      "userActivityAlertsDesc": "Bir kullanıcı eklendiğinde, bir kullanıcı yönetici yapıldığında veya bir hesapta 15 dakika içinde 5 ya da daha fazla başarısız giriş ya da oturum açıkken 5 yanlış şifre olduğunda bana e-posta gönder",
       "savePreferences": "Tercihleri Kaydet",
       "userPreferences": "Kullanıcı Tercihleri",
       "theme": "Tema",
@@ -1840,9 +1841,13 @@
       "never": "Hiç",
       "revoke": "İptal Et",
       "revokeConfirm": "\"{name}\" token'ı iptal edilsin mi? Onu kullanan her şey hemen çalışmayı durduracak.",
+      "revokeMinted": "Bununla oluşturulan {count} token da iptal edilecek. | Bununla oluşturulan {count} token da iptal edilecek.",
+      "mintedFrom": "\"{name}\" ile oluşturuldu",
       "empty": "Henüz API token'ınız yok.",
       "newTokenTitle": "Yeni API token'ınız",
       "newTokenHint": "Şimdi kopyalayın. Güvenlik nedeniyle yalnızca bir kez gösterilir ve daha sonra alınamaz.",
+      "newTokenExpires": "Bitiş tarihi: {date}.",
+      "newTokenNeverExpires": "Süresi hiç dolmaz.",
       "copy": "Kopyala",
       "copied": "Kopyalandı",
       "abilitiesCount": "{count} izin | {count} izin",
@@ -2157,6 +2162,10 @@
         "plugin_deactivated": "Eklenti devre dışı bırakıldı",
         "plugin_deleted": "Eklenti silindi",
         "auth_password_check_failed": "Kimlik doğrulanırken yanlış parola",
+        "auth_password_check_locked": "Yanlış parolalardan sonra kimlik doğrulama kilitlendi",
+        "auth_sign_in_unlocked": "Oturum açma sınırı kaldırıldı",
+        "two_factor_unlocked": "İki faktörlü doğrulama kilidi kaldırıldı",
+        "portal_sign_in_unlocked": "Müşteri portalı oturum açma sınırı kaldırıldı",
         "user_password_changed": "Şifre değiştirildi",
         "user_email_changed": "Oturum açma e-postası değiştirildi",
         "update_started": "Güncelleme başlatıldı",
@@ -2171,8 +2180,11 @@
         "webhook_deleted": "Webhook silindi",
         "settings_shipping_changed": "Gönderim ayarları değiştirildi",
         "settings_exchange_rates_changed": "Döviz kuru ayarları değiştirildi",
+        "queue_failed_job_retried": "Başarısız iş yeniden denendi",
+        "queue_failed_job_deleted": "Başarısız iş silindi",
         "serial_unreadable": "Seri numarası olmadan doğrulandı (okunamıyor)",
-        "serial_unreadable_undone": "Seri numarasız doğrulama geri alındı"
+        "serial_unreadable_undone": "Seri numarasız doğrulama geri alındı",
+        "serial_unreadable_resolved": "Seri numarası olmadan doğrulanan birimin seri numarası kaydedildi"
       },
       "subjects": {
         "Customer": "Müşteri",
@@ -2241,7 +2253,11 @@
         "roles_added": "Eklenen roller",
         "roles_removed": "Kaldırılan roller",
         "warehouses_added": "Eklenen depolar",
-        "warehouses_removed": "Kaldırılan depolar"
+        "warehouses_removed": "Kaldırılan depolar",
+        "actor_email": "İşlemi yapanın e-postası",
+        "actor_name": "İşlemi yapanın adı",
+        "os_user": "İşletim sistemi kullanıcısı",
+        "host": "Ana makine"
       }
     },
     "update": {
@@ -2312,7 +2328,19 @@
       "confirmRecoverUpdate": "Şimdi kurtarılsın mı? Güncellemeden önce alınan yedek, dosyalar ve veritabanı ile birlikte geri yüklenir. {started} tarihinden beri girilen her şey kaybolur.",
       "confirmRecoverRestore": "Şimdi kurtarılsın mı? {file} dosyalar ve veritabanı ile birlikte yeniden geri yüklenir.",
       "confirmRecoverUp": "Şimdi kurtarılsın mı? Henüz hiçbir dosya değişmemişti veya işlem bitmişti, bu yüzden yalnızca site bakım modundan çıkarılır.",
-      "confirmDeleteRecordedBackup": "{file}, tamamlanmayan güncelleme veya geri yüklemenin kurtarma için ihtiyaç duyduğu yedektir. Bu yedek olmadan Kurtar siteyi geri getiremez. Yine de silinsin mi?"
+      "confirmDeleteRecordedBackup": "{file}, tamamlanmayan güncelleme veya geri yüklemenin kurtarma için ihtiyaç duyduğu yedektir. Bu yedek olmadan Kurtar siteyi geri getiremez. Yine de silinsin mi?",
+      "schedulerPhp": "Zamanlayıcı PHP: {version}",
+      "schedulerPhpUnknown": "Zamanlayıcı PHP: henüz bilinmiyor (zamanlayıcı henüz çalışmadı)",
+      "webPhp": "Web sunucusu PHP: {version}",
+      "phpMismatch": "Zamanlayıcı PHP {scheduler}, web sunucusu PHP {web} kullanıyor. Cron girdisini aynı PHP sürümüne yönlendirin: zamanlayıcı zamanlanmış görevleri bu sürümle çalıştırır.",
+      "handedOff": "Zamanlayıcı güncellemeyi bir dakika içinde başlatır. Bu sayfa onu izler; sayfayı kapatabilirsiniz.",
+      "runningInRequest": "Zamanlayıcı güncellemeyi 3 dakika içinde başlatmadı, bu yüzden güncelleme şimdi bu istekte çalışıyor.",
+      "phpMismatchUpdates": "Sürümler eşleşene kadar güncellemeler zamanlayıcı yerine tarayıcı isteğinde çalışır.",
+      "waitingTitle": "Bir güncelleme zamanlayıcıyı bekliyor",
+      "waitingBody": "{name} bir güncellemeyi zamanlayıcıya devretti; zamanlayıcının onu bir dakika içinde başlatması gerekir. {minutes} dakika sonra başlamadıysa geri çekin ve güncellemeyi yeniden yükleyin.",
+      "withdraw": "Geri çek",
+      "withdrawing": "Geri çekiliyor...",
+      "withdrawFailed": "Güncelleme geri çekilemedi."
     },
     "createRole": "Rol Oluştur",
     "createUser": "Kullanıcı Oluştur",
@@ -2759,6 +2787,7 @@
       "databaseInstalled": "Veritabanı kuruldu.",
       "unfinishedInstall": "Veritabanında, muhtemelen tamamlanmamış önceki bir kurulumdan kalan tablolar var ve bunların üzerine kurulum başarısız oldu: {error}",
       "adminCreated": "Yönetici hesabı oluşturuldu.",
+      "envNotWritten": "Yönetici hesabı oluşturuldu, ancak .env dosyası güncellenemedi: {error}. .env dosyasında SESSION_DRIVER, CACHE_STORE ve QUEUE_CONNECTION değerlerini database, APP_ENV değerini production, APP_DEBUG değerini false ve INVENTOROS_INSTALLED değerini true yapın, ardından oturum açın.",
       "locked": "Önce kurulum sihirbazının kilidini kurulum belirteciyle açın.",
       "invalidToken": "Bu kurulum belirteci doğru değil.",
       "unlocked": "Kurulum sihirbazının kilidi açıldı."
@@ -3735,7 +3764,12 @@
       "needed": "Devam edebilmesi için onay gerekiyor. Hazır olduğunda onaya gönderin.",
       "pending": "Onaylayıcı bekleniyor. O zamana kadar değiştirilemez veya gönderilemez.",
       "approved": "{name} tarafından onaylandı.",
-      "rejected": "{name} tarafından reddedildi."
+      "rejected": "{name} tarafından reddedildi.",
+      "review": {
+        "pending": "Tarama istasyonunda kaydedildi ve inceleme bekliyor. Reddetmek malları ikinci bir transferle geri taşır.",
+        "approved": "{name} onayladı.",
+        "rejected": "{name} reddetti, {transfer} transferiyle geri alındı."
+      }
     },
     "settings": {
       "orders": "Satış siparişleri gönderilmeden önce onay gerektirir",
@@ -3756,8 +3790,30 @@
       "stockTransfers": "Stok transferleri sevk edilmeden önce onay gerektirir",
       "stockTransfersHelp": "Yeni transferler, yolda olarak işaretlenebilmesi veya tamamlanabilmesi için onay bekler.",
       "adminsSelfApprove": "Yöneticiler kendi taleplerini onaylayabilir",
-      "adminsSelfApproveHelp": "Başka hiç kimse kendi oluşturduğu bir talebi onaylayamaz. Yöneticileri de aynı kurala tabi tutmak için bunu kapatın."
-    }
+      "adminsSelfApproveHelp": "Başka hiç kimse kendi oluşturduğu bir talebi onaylayamaz. Yöneticileri de aynı kurala tabi tutmak için bunu kapatın.",
+      "stationMoves": "Tarama istasyonu taşımaları",
+      "transfersBefore": "Kaydedilmeden önce onayla",
+      "transfersBeforeHelp": "Tarama istasyonunda yapılan bir taşıma, diğer transferler gibi onay bekler ve onaylandığında kaydedilir.",
+      "transfersReviewAfter": "Taşımadan sonra incele (yalnızca tarama istasyonu taşımaları)",
+      "transfersReviewAfterHelp": "Tarama istasyonunda yapılan bir taşıma hemen kaydedilir ve incelemeye gönderilir. Onaylamak onu korur; reddetmek malları ikinci bir transferle geri taşır. Başka yerde oluşturulan transferler yine onay bekler."
+    },
+    "kind": {
+      "review": "İnceleme"
+    },
+    "reviewHint": "Tarama istasyonunda kaydedildi. Onaylayın ya da malları geri taşımak için reddedin.",
+    "reviewStatus": {
+      "pending": "İnceleme bekliyor",
+      "approved": "Onaylandı",
+      "rejected": "Reddedildi ve geri alındı"
+    },
+    "reviewDecided": {
+      "approved": "{name} onayladı",
+      "rejected": "{name} reddetti, {transfer} transferiyle geri alındı"
+    },
+    "acknowledge": "Onayla",
+    "rejectAndReverse": "Reddet ve geri al",
+    "confirmAcknowledge": "Onayı gönder",
+    "confirmRejectAndReverse": "Reddet ve malları geri taşı"
   },
   "cycleCounts": {
     "title": "Periyodik sayım zamanlamaları",
@@ -3927,6 +3983,9 @@
       "reasonPlaceholder": "İade veya değişim sebebi...",
       "notesOptional": "Notlar (isteğe bağlı)",
       "notesPlaceholder": "Ek notlar...",
+      "notesVisibleHint": "Portalda müşteriye gösterilir.",
+      "internalNotes": "Dahili notlar (isteğe bağlı)",
+      "internalNotesHint": "Yalnızca personel görebilir.",
       "selectItems": "İade Edilecek Kalemleri Seçin",
       "ordered": "Sipariş edilen: {count}",
       "alreadyReturned": "({count} adet zaten iade edildi)",
@@ -3965,6 +4024,9 @@
       "rejectWarning": "Reddetmek bu iadeyi kapatır. Bu işlem geri alınamaz.",
       "rejectReason": "Ret sebebi",
       "rejectPlaceholder": "Bu iade neden reddediliyor?",
+      "customerNotes": "Müşteriye gösterilen notlar",
+      "internalNotes": "Dahili notlar (yalnızca personel)",
+      "rejectReasonHint": "Müşteri bu nedeni portalda görür.",
       "rejecting": "Reddediliyor..."
     }
   },
@@ -4163,6 +4225,8 @@
       "resend": "Daveti tekrar gönder",
       "revoke": "Erişimi iptal et",
       "confirmRevoke": "{email} için portal erişimi iptal edilsin mi? Oturumu kapatılacak ve yeniden davet edilmedikçe tekrar giriş yapamayacak.",
+      "unlock": "Giriş sınırını kaldır",
+      "signInLimited": "Çok fazla yanlış paroladan sonra giriş duraklatıldı. Daha önce giriş yapılmış tarayıcılar çalışmaya devam eder.",
       "empty": "Henüz portal kişisi yok.",
       "lastLogin": "Son giriş {date}",
       "invited": "Davet edildi {date}",
@@ -4283,7 +4347,9 @@
       "confirmCancel": "Bu transferi iptal etmek istediğinize emin misiniz?",
       "prepareTransfer": "Stoku hazırla",
       "shipTransfer": "Transferi gönder",
-      "receiveTransfer": "Transferi teslim al"
+      "receiveTransfer": "Transferi teslim al",
+      "reviewBanner": "Bu taşıma, tarama istasyonunda yapıldığı anda kaydedildi ve sonradan incelenir.",
+      "openReversal": "{transfer} transferini aç"
     }
   },
   "tax": {
@@ -4606,7 +4672,12 @@
       "otherShipment": "{shipment} gönderisine toplandı",
       "batchSurplus": "Kayıtlı miktardan fazla ({scanned} tarandı, {recorded} kayıtlı)",
       "documentChanged": "Bu belge kontrol başladıktan sonra değişti. Sonuç, belgenin güncel hâliyle karşılaştırılır.",
-      "rescan": "Bu birimleri geri alın ve yeniden tarayın"
+      "rescan": "Bu birimleri geri alın ve yeniden tarayın",
+      "recordSerials": "Taranan seri numaralarını kaydet",
+      "freeSerial": "Atanmamış, kaydedilebilir",
+      "recordedSerial": "{replaced} yerine {serial} kaydedildi",
+      "recordedSerialAssigned": "{serial} kaydedildi",
+      "notRecorded": "Bu seri numaraları kaydedilemez. Taramalarını geri alın veya kaydetmeden bitirmek için Bitti'ye basın."
     },
     "workflows": {
       "receive": "Mal kabul",
@@ -4715,7 +4786,37 @@
       "actions": "İşlemler",
       "cancelSession": "Oturumu iptal et",
       "cancelConfirm": "{user} tarafından başlatılan {workflow} oturumu iptal edilsin mi? Zaten uygulanmış değişiklikler olduğu gibi kalır.",
-      "cancelFailed": "Oturum iptal edilemedi."
+      "cancelFailed": "Oturum iptal edilemedi.",
+      "recordSerial": "Seri numarasını kaydet",
+      "serialNumber": "Seri numarası"
+    },
+    "settings": {
+      "tab": "Tarama istasyonu",
+      "title": "Tarama istasyonu",
+      "description": "Tarama istasyonunun siparişleri ve gönderileri doğrularken neleri değiştirebileceği.",
+      "verifySerialSubstitution": "Doğrulamada taranan boştaki seri numaralarını kaydet",
+      "verifySerialSubstitutionHelp": "Açıkken, doğrulamada taranan ve siparişte olmayan ama boşta olan bir seri numarası, Bitti'de Taranan seri numaralarını kaydet ile sipariş satırına kaydedilebilir. Taranmamış atanmış bir seri numarasının yerini alır. Ürün düzenleme izni gerekir."
     }
+  },
+  "failedJobs": {
+    "title": "Başarısız işler",
+    "hubDescription": "Başarısız arka plan işlerini yeniden deneyin veya silin.",
+    "description": "Tüm kurulumda başarısız olan arka plan işleri.",
+    "view": "Başarısız işleri görüntüle",
+    "retention": "Başarısız işler {days} gün sonra silinir.",
+    "unsupported": "Bu kurulum başarısız işleri veritabanında tutmuyor. Yeniden denemek için sunucuda şunu çalıştırın:",
+    "job": "İş",
+    "unknownJob": "Bilinmeyen iş",
+    "queue": "Kuyruk",
+    "failedAt": "Başarısız olduğu zaman",
+    "error": "Hata",
+    "retry": "Yeniden dene",
+    "retryAll": "Tümünü yeniden dene",
+    "cannotRetry": "Yeniden denenemez: sınıfı artık yok.",
+    "importAgain": "Yeniden denenemez: başarısız olan içe aktarma yüklenen dosyayı siler. Dosyayı yeniden içe aktarın.",
+    "confirmRetryAll": "Yeniden denenebilen tüm başarısız işler yeniden denensin mi?",
+    "confirmDelete": "Bu başarısız iş silinsin mi? Sonrasında yeniden denenemez.",
+    "emptyTitle": "Başarısız iş yok",
+    "emptyDescription": "Başarısız olan işler burada listelenir."
   }
 }

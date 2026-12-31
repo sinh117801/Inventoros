@@ -447,6 +447,7 @@
       "schedulerStale": "Harmonogram uruchomił się ostatnio {date}. E-maile, webhooki, alerty o ponownym zamówieniu i zaplanowane raporty czekają.",
       "queueBacklog": "Zadania w kolejce czekające dłużej niż 15 minut: {count}. E-maile i webhooki nie są wysyłane.",
       "failedJobs": "Zadania w tle, które nie powiodły się w ciągu ostatnich 24 godzin: {count}.",
+      "scheduledTaskFailing": "Zaplanowane zadanie {task} wciąż kończy się błędem, ostatnio {date}. Błąd jest w dzienniku aplikacji.",
       "help": "Sprawdź, czy zadanie cron uruchamia php artisan schedule:run co minutę. Szczegóły znajdziesz w przewodniku cPanel."
     },
     "description": "Przegląd zapasów, zamówień i priorytetów ponownego zamawiania.",
@@ -1762,7 +1763,7 @@
       "systemNotifications": "Powiadomienia systemowe",
       "systemNotificationsDesc": "Otrzymuj powiadomienia o aktualizacjach systemu i konserwacji",
       "userActivityAlerts": "Alerty aktywności użytkowników",
-      "userActivityAlertsDesc": "Wyślij mi e-mail, gdy zostanie dodany użytkownik, użytkownik otrzyma uprawnienia administratora lub na koncie wystąpi 5 lub więcej nieudanych logowań w ciągu 15 minut",
+      "userActivityAlertsDesc": "Wyślij mi e-mail, gdy zostanie dodany użytkownik, użytkownik otrzyma uprawnienia administratora lub na koncie w ciągu 15 minut wystąpi 5 lub więcej nieudanych logowań albo 5 błędnych haseł w zalogowanej sesji",
       "savePreferences": "Zapisz preferencje",
       "userPreferences": "Preferencje użytkownika",
       "theme": "Motyw",
@@ -1840,9 +1841,13 @@
       "never": "Nigdy",
       "revoke": "Unieważnij",
       "revokeConfirm": "Unieważnić token \"{name}\"? Wszystko, co z niego korzysta, natychmiast przestanie działać.",
+      "revokeMinted": "Utworzone z niego tokeny, które również zostaną unieważnione: {count} | Utworzone z niego tokeny, które również zostaną unieważnione: {count}",
+      "mintedFrom": "Utworzony z tokenu \"{name}\"",
       "empty": "Nie masz jeszcze tokenów API.",
       "newTokenTitle": "Twój nowy token API",
       "newTokenHint": "Skopiuj go teraz. Ze względów bezpieczeństwa jest wyświetlany tylko raz i nie można go później odzyskać.",
+      "newTokenExpires": "Wygasa {date}.",
+      "newTokenNeverExpires": "Nigdy nie wygasa.",
       "copy": "Kopiuj",
       "copied": "Skopiowano",
       "abilitiesCount": "Uprawnienia: {count} | Uprawnienia: {count}",
@@ -2157,6 +2162,10 @@
         "plugin_deactivated": "Dezaktywowano wtyczkę",
         "plugin_deleted": "Usunięto wtyczkę",
         "auth_password_check_failed": "Błędne hasło przy potwierdzaniu tożsamości",
+        "auth_password_check_locked": "Potwierdzanie tożsamości zablokowane po błędnych hasłach",
+        "auth_sign_in_unlocked": "Wyczyszczono limit logowania",
+        "two_factor_unlocked": "Zdjęto blokadę dwuskładnikową",
+        "portal_sign_in_unlocked": "Wyczyszczono limit logowania do portalu klienta",
         "user_password_changed": "Zmieniono hasło",
         "user_email_changed": "Zmieniono adres e-mail do logowania",
         "update_started": "Rozpoczęto aktualizację",
@@ -2171,8 +2180,11 @@
         "webhook_deleted": "Usunięto webhook",
         "settings_shipping_changed": "Zmieniono ustawienia wysyłki",
         "settings_exchange_rates_changed": "Zmieniono ustawienia kursów walut",
+        "queue_failed_job_retried": "Ponowiono nieudane zadanie",
+        "queue_failed_job_deleted": "Usunięto nieudane zadanie",
         "serial_unreadable": "Zweryfikowano bez numeru seryjnego (nieczytelny)",
-        "serial_unreadable_undone": "Cofnięto weryfikację bez numeru seryjnego"
+        "serial_unreadable_undone": "Cofnięto weryfikację bez numeru seryjnego",
+        "serial_unreadable_resolved": "Zapisano numer seryjny jednostki zweryfikowanej bez niego"
       },
       "subjects": {
         "Customer": "Klient",
@@ -2241,7 +2253,11 @@
         "roles_added": "Dodane role",
         "roles_removed": "Usunięte role",
         "warehouses_added": "Dodane magazyny",
-        "warehouses_removed": "Usunięte magazyny"
+        "warehouses_removed": "Usunięte magazyny",
+        "actor_email": "E-mail wykonawcy",
+        "actor_name": "Nazwa wykonawcy",
+        "os_user": "Użytkownik systemu operacyjnego",
+        "host": "Host"
       }
     },
     "update": {
@@ -2312,7 +2328,19 @@
       "confirmRecoverUpdate": "Odzyskać teraz? Zostanie przywrócona kopia zapasowa utworzona przed aktualizacją, pliki i baza danych. Wszystko, co wprowadzono od {started}, zostanie utracone.",
       "confirmRecoverRestore": "Odzyskać teraz? {file} zostanie przywrócony ponownie, pliki i baza danych.",
       "confirmRecoverUp": "Odzyskać teraz? Żadne pliki nie zostały jeszcze zmienione albo operacja się zakończyła, więc zostanie tylko wyłączony tryb konserwacji.",
-      "confirmDeleteRecordedBackup": "{file} to kopia zapasowa, której nieukończona aktualizacja lub przywracanie potrzebuje do odzyskania. Bez niej Odzyskaj nie przywróci witryny. Usunąć mimo to?"
+      "confirmDeleteRecordedBackup": "{file} to kopia zapasowa, której nieukończona aktualizacja lub przywracanie potrzebuje do odzyskania. Bez niej Odzyskaj nie przywróci witryny. Usunąć mimo to?",
+      "schedulerPhp": "PHP harmonogramu: {version}",
+      "schedulerPhpUnknown": "PHP harmonogramu: jeszcze nieznany (harmonogram jeszcze się nie uruchomił)",
+      "webPhp": "PHP serwera WWW: {version}",
+      "phpMismatch": "Harmonogram używa PHP {scheduler}, a serwer WWW PHP {web}. Ustaw wpis cron na tę samą wersję PHP: harmonogram wykonuje z nią zaplanowane zadania.",
+      "handedOff": "Harmonogram uruchomi aktualizację w ciągu minuty. Ta strona ją śledzi; możesz ją zamknąć.",
+      "runningInRequest": "Harmonogram nie uruchomił aktualizacji w ciągu 3 minut, więc działa ona teraz w tym żądaniu.",
+      "phpMismatchUpdates": "Dopóki się różnią, aktualizacje działają w żądaniu przeglądarki zamiast w harmonogramie.",
+      "waitingTitle": "Aktualizacja czeka na harmonogram",
+      "waitingBody": "{name} przekazał aktualizację harmonogramowi, który powinien ją uruchomić w ciągu minuty. Jeśli po {minutes} min nie wystartowała, wycofaj ją i zainstaluj aktualizację ponownie.",
+      "withdraw": "Wycofaj",
+      "withdrawing": "Wycofywanie...",
+      "withdrawFailed": "Nie udało się wycofać aktualizacji."
     },
     "createRole": "Utwórz rolę",
     "createUser": "Utwórz użytkownika",
@@ -2759,6 +2787,7 @@
       "databaseInstalled": "Baza danych zainstalowana.",
       "unfinishedInstall": "Baza danych zawiera już tabele, prawdopodobnie z wcześniejszej, niedokończonej instalacji, a instalacja na nich się nie powiodła: {error}",
       "adminCreated": "Utworzono konto administratora.",
+      "envNotWritten": "Konto administratora zostało utworzone, ale nie udało się zaktualizować pliku .env: {error}. W pliku .env ustaw SESSION_DRIVER, CACHE_STORE i QUEUE_CONNECTION na database, APP_ENV na production, APP_DEBUG na false oraz INVENTOROS_INSTALLED na true, a następnie się zaloguj.",
       "locked": "Najpierw odblokuj instalator tokenem instalacyjnym.",
       "invalidToken": "Ten token instalacyjny jest nieprawidłowy.",
       "unlocked": "Instalator odblokowany."
@@ -3735,7 +3764,12 @@
       "needed": "To wymaga zatwierdzenia, zanim będzie można kontynuować. Prześlij, gdy będzie gotowe.",
       "pending": "Oczekuje na zatwierdzającego. Do tego czasu nie można tego zmienić ani wysłać.",
       "approved": "Zatwierdził: {name}.",
-      "rejected": "Odrzucił: {name}."
+      "rejected": "Odrzucił: {name}.",
+      "review": {
+        "pending": "Zaksięgowano na stanowisku skanowania i czeka na sprawdzenie. Odrzucenie cofa towar drugim przesunięciem.",
+        "approved": "Potwierdził(a) {name}.",
+        "rejected": "Odrzucił(a) {name}, cofnięte przesunięciem {transfer}."
+      }
     },
     "settings": {
       "orders": "Zamówienia sprzedaży wymagają zatwierdzenia przed wysyłką",
@@ -3756,8 +3790,30 @@
       "stockTransfers": "Przesunięcia magazynowe wymagają zatwierdzenia przed wysyłką",
       "stockTransfersHelp": "Nowe przesunięcia czekają na zatwierdzenie, zanim będzie można oznaczyć je jako w transporcie lub zakończone.",
       "adminsSelfApprove": "Administratorzy mogą zatwierdzać własne wnioski",
-      "adminsSelfApproveHelp": "Nikt inny nie może zatwierdzić wniosku, który sam złożył. Wyłącz, aby administratorów obowiązywała ta sama zasada."
-    }
+      "adminsSelfApproveHelp": "Nikt inny nie może zatwierdzić wniosku, który sam złożył. Wyłącz, aby administratorów obowiązywała ta sama zasada.",
+      "stationMoves": "Przesunięcia ze stanowiska skanowania",
+      "transfersBefore": "Zatwierdzaj przed zaksięgowaniem",
+      "transfersBeforeHelp": "Przesunięcie ze stanowiska skanowania czeka na zatwierdzenie jak każde inne przesunięcie i jest księgowane po zatwierdzeniu.",
+      "transfersReviewAfter": "Sprawdzaj po przesunięciu (tylko przesunięcia ze stanowiska skanowania)",
+      "transfersReviewAfterHelp": "Przesunięcie ze stanowiska skanowania jest księgowane od razu i trafia do sprawdzenia. Potwierdzenie je zostawia; odrzucenie cofa towar drugim przesunięciem. Przesunięcia utworzone gdzie indziej nadal czekają na zatwierdzenie."
+    },
+    "kind": {
+      "review": "Sprawdzenie"
+    },
+    "reviewHint": "Zaksięgowano na stanowisku skanowania. Potwierdź je albo odrzuć, aby cofnąć towar.",
+    "reviewStatus": {
+      "pending": "Czeka na sprawdzenie",
+      "approved": "Potwierdzone",
+      "rejected": "Odrzucone i cofnięte"
+    },
+    "reviewDecided": {
+      "approved": "Potwierdził(a) {name}",
+      "rejected": "Odrzucił(a) {name}, cofnięte przesunięciem {transfer}"
+    },
+    "acknowledge": "Potwierdź",
+    "rejectAndReverse": "Odrzuć i cofnij",
+    "confirmAcknowledge": "Zatwierdź potwierdzenie",
+    "confirmRejectAndReverse": "Odrzuć i cofnij towar"
   },
   "cycleCounts": {
     "title": "Harmonogramy inwentaryzacji cyklicznych",
@@ -3927,6 +3983,9 @@
       "reasonPlaceholder": "Powód zwrotu lub wymiany...",
       "notesOptional": "Notatki (opcjonalnie)",
       "notesPlaceholder": "Dodatkowe notatki...",
+      "notesVisibleHint": "Widoczne dla klienta w portalu.",
+      "internalNotes": "Notatki wewnętrzne (opcjonalnie)",
+      "internalNotesHint": "Widzą je tylko pracownicy.",
       "selectItems": "Wybierz pozycje do zwrotu",
       "ordered": "Zamówiono: {count}",
       "alreadyReturned": "(już zwrócono: {count})",
@@ -3965,6 +4024,9 @@
       "rejectWarning": "Odrzucenie zamyka ten zwrot. Tej operacji nie można cofnąć.",
       "rejectReason": "Powód odrzucenia",
       "rejectPlaceholder": "Dlaczego ten zwrot jest odrzucany?",
+      "customerNotes": "Notatki widoczne dla klienta",
+      "internalNotes": "Notatki wewnętrzne (tylko pracownicy)",
+      "rejectReasonHint": "Klient widzi ten powód w portalu.",
       "rejecting": "Odrzucanie..."
     }
   },
@@ -4163,6 +4225,8 @@
       "resend": "Wyślij zaproszenie ponownie",
       "revoke": "Odbierz dostęp",
       "confirmRevoke": "Odebrać dostęp do portalu dla {email}? Ta osoba zostanie wylogowana i nie będzie mogła zalogować się ponownie bez nowego zaproszenia.",
+      "unlock": "Zdejmij limit logowania",
+      "signInLimited": "Logowanie wstrzymane po zbyt wielu błędnych hasłach. Przeglądarki, w których wcześniej się zalogowano, nadal działają.",
       "empty": "Brak kontaktów w portalu.",
       "lastLogin": "Ostatnie logowanie {date}",
       "invited": "Zaproszono {date}",
@@ -4283,7 +4347,9 @@
       "confirmCancel": "Czy na pewno chcesz anulować to przesunięcie?",
       "prepareTransfer": "Przygotuj zapas",
       "shipTransfer": "Wyślij transfer",
-      "receiveTransfer": "Przyjmij transfer"
+      "receiveTransfer": "Przyjmij transfer",
+      "reviewBanner": "To przesunięcie zaksięgowano na stanowisku skanowania w chwili wykonania i jest sprawdzane później.",
+      "openReversal": "Otwórz przesunięcie {transfer}"
     }
   },
   "tax": {
@@ -4606,7 +4672,12 @@
       "otherShipment": "Skompletowane w {shipment}",
       "batchSurplus": "Więcej niż zapisano (zeskanowano {scanned}, zapisano {recorded})",
       "documentChanged": "Ten dokument zmienił się po rozpoczęciu weryfikacji. Wynik porównuje z jego obecną wersją.",
-      "rescan": "Cofnij i zeskanuj ponownie te jednostki"
+      "rescan": "Cofnij i zeskanuj ponownie te jednostki",
+      "recordSerials": "Zapisz zeskanowane numery seryjne",
+      "freeSerial": "Nieprzypisany, można zapisać",
+      "recordedSerial": "Zapisano {serial} zamiast {replaced}",
+      "recordedSerialAssigned": "Zapisano {serial}",
+      "notRecorded": "Tych numerów seryjnych nie można zapisać. Cofnij ich skany albo naciśnij Gotowe, aby zakończyć bez zapisywania."
     },
     "workflows": {
       "receive": "Przyjęcie",
@@ -4715,7 +4786,37 @@
       "actions": "Akcje",
       "cancelSession": "Anuluj sesję",
       "cancelConfirm": "Anulować sesję {workflow} rozpoczętą przez {user}? Zmiany już zastosowane pozostaną bez zmian.",
-      "cancelFailed": "Nie udało się anulować sesji."
+      "cancelFailed": "Nie udało się anulować sesji.",
+      "recordSerial": "Zapisz numer seryjny",
+      "serialNumber": "Numer seryjny"
+    },
+    "settings": {
+      "tab": "Stacja skanowania",
+      "title": "Stacja skanowania",
+      "description": "Co stacja skanowania może zmieniać podczas weryfikacji zamówień i wysyłek.",
+      "verifySerialSubstitution": "Zapisuj wolne numery seryjne zeskanowane podczas weryfikacji",
+      "verifySerialSubstitutionHelp": "Gdy włączone, numer seryjny zeskanowany podczas weryfikacji, którego zamówienie nie ma, ale który jest wolny, można zapisać na pozycji zamówienia przyciskiem Zapisz zeskanowane numery seryjne przy Gotowe. Zastępuje przypisany numer seryjny, który nie został zeskanowany. Wymaga uprawnienia do edycji produktów."
     }
+  },
+  "failedJobs": {
+    "title": "Nieudane zadania",
+    "hubDescription": "Ponów lub usuń nieudane zadania w tle.",
+    "description": "Nieudane zadania w tle z całej instalacji.",
+    "view": "Zobacz nieudane zadania",
+    "retention": "Nieudane zadania są usuwane po {days} dniach.",
+    "unsupported": "Ta instalacja nie przechowuje nieudanych zadań w bazie danych. Aby je ponowić, uruchom na serwerze:",
+    "job": "Zadanie",
+    "unknownJob": "Nieznane zadanie",
+    "queue": "Kolejka",
+    "failedAt": "Czas niepowodzenia",
+    "error": "Błąd",
+    "retry": "Ponów",
+    "retryAll": "Ponów wszystkie",
+    "cannotRetry": "Nie można ponowić: klasa zadania już nie istnieje.",
+    "importAgain": "Nie można ponowić: nieudany import usuwa przesłany plik. Zaimportuj plik ponownie.",
+    "confirmRetryAll": "Ponowić wszystkie nieudane zadania, które można ponowić?",
+    "confirmDelete": "Usunąć to nieudane zadanie? Nie będzie można go potem ponowić.",
+    "emptyTitle": "Brak nieudanych zadań",
+    "emptyDescription": "Nieudane zadania pojawią się tutaj."
   }
 }

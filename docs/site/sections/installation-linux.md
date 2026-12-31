@@ -31,7 +31,7 @@ sudo grep DB_PASSWORD /opt/inventoros/.env
 
 Then create your organization and the administrator account.
 
-`https://inventoros.com/install.sh` always serves the installer from the latest release. A specific release's copy is attached to that release on GitHub, for example `https://github.com/Inventoros/Inventoros/releases/download/v3.2.4/install.sh`.
+`https://inventoros.com/install.sh` always serves the installer from the latest release. A specific release's copy is attached to that release on GitHub, for example `https://github.com/Inventoros/Inventoros/releases/download/v3.3.2/install.sh`.
 
 ## HTTPS with your own domain
 
@@ -63,8 +63,9 @@ See [Behind a reverse proxy](installation-docker#behind-a-reverse-proxy) for the
 | `--yes` | asks | Install Docker without asking (needed when no terminal is attached, such as cloud-init) |
 | `--no-docker-install` | installs | Stop instead of installing Docker when it is missing |
 | `--no-backup` | backs up | Upgrade without backing up the database first |
+| `--allow-major` | refuses | Allow an upgrade to a new major version |
 
-Every option also has an environment variable: `INVENTOROS_VERSION`, `INVENTOROS_DIR`, `INVENTOROS_DOMAIN`, `INVENTOROS_URL`, `INVENTOROS_PORT`, `INVENTOROS_YES=true` and `INVENTOROS_BACKUP=false`.
+Every option also has an environment variable: `INVENTOROS_VERSION`, `INVENTOROS_DIR`, `INVENTOROS_DOMAIN`, `INVENTOROS_URL`, `INVENTOROS_PORT`, `INVENTOROS_YES=true`, `INVENTOROS_BACKUP=false` and `INVENTOROS_ALLOW_MAJOR=true`.
 
 Server without internet access? New passwords are checked against a list of breached passwords online; turn that off with `PASSWORD_CHECK_BREACHED=false` as described in [Docker configuration](installation-docker#configuration).
 
@@ -90,8 +91,11 @@ Run the installer again. It keeps your secrets and settings, backs up the databa
 
 ```bash
 sudo bash install.sh                    # latest release
-sudo bash install.sh --version 3.2.4    # a specific release
+sudo bash install.sh --version 3.3.2    # a specific release
+sudo bash install.sh --allow-major      # latest release, even a new major version
 ```
+
+A new major version (for example 3.x to 4.0.0) can change how Inventoros is set up, so the installer refuses it unless you pass `--allow-major`, whether you asked for that version or it is simply the latest. Read the release's upgrade notes first. To stay on your major version, pass `--version` with its newest release.
 
 The new image is downloaded while the old release keeps running. The app is then stopped, and the database, `.env` and Compose files are saved to `/opt/inventoros/backups/<date>-from-<old version>`. If the backup fails, nothing is upgraded and the old release starts again. The backup does not include uploaded files or plugins, which stay in their Docker volumes; see [Updates & Backups](updates) for a full backup.
 
@@ -123,7 +127,7 @@ Do not use the in-app updater on a Docker install. It replaces files inside the 
 
 The installer stops with a plain explanation when something is missing: not root, an unsupported architecture, too little disk, a port already in use, or no internet access. Everything it runs is recorded in `/opt/inventoros/install.log` (secrets are never written to it).
 
-If the app does not become healthy, the installer prints the last lines of its output and writes the container status and logs to `install.log`. The most common causes:
+The installer waits up to 11 minutes for the app (`INVENTOROS_HEALTH_TIMEOUT`, in seconds), since migrations of a large upgrade can take several minutes. If the app does not become healthy, the installer prints the last lines of its output and writes the container status and logs to `install.log`. The most common causes:
 
 - **`--domain` and the app stays unhealthy.** DNS for the domain does not point at this server yet, or ports 80 and 443 are blocked, so no certificate can be issued. Fix DNS or the firewall and run the installer again.
 - **Port already in use.** Another web server is listening. Choose another port with `--port`, or stop the other server.

@@ -11,6 +11,7 @@ use App\Services\Update\UpdateState;
 use App\Services\UpdateService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class UpdateControllerTest extends TestCase
@@ -95,6 +96,57 @@ class UpdateControllerTest extends TestCase
         $response->assertStatus(200);
     }
 
+    private function fakeLatestRelease(int $status = 200): void
+    {
+        config(['app.github_repo' => 'Inventoros/Inventoros']);
+
+        Http::fake([
+            'api.github.com/repos/Inventoros/Inventoros/releases/latest' => $status === 200
+                ? Http::response(['tag_name' => 'v99.0.0', 'name' => 'v99.0.0', 'body' => 'notes', 'assets' => []])
+                : Http::response('', $status),
+        ]);
+    }
+
+    private function releaseLookups(): int
+    {
+        return count(Http::recorded(fn ($request) => str_contains($request->url(), '/releases/latest')));
+    }
+
+    public function test_the_updates_page_looks_the_release_up_once_and_then_uses_the_cached_answer(): void
+    {
+        $this->fakeLatestRelease();
+
+        $this->actingAs($this->admin)->get(route('admin.update.index'))->assertOk()
+            ->assertInertia(fn ($page) => $page->where('updateAvailable', true)->where('latestRelease.version', 'v99.0.0'));
+        $this->assertSame(1, $this->releaseLookups());
+
+        $this->get(route('admin.update.index'))->assertOk()
+            ->assertInertia(fn ($page) => $page->where('updateAvailable', true));
+        $this->assertSame(1, $this->releaseLookups());
+
+        // The Check button asks GitHub again.
+        $this->getJson(route('admin.update.check'))->assertOk()->assertJson(['updateAvailable' => true]);
+        $this->assertSame(2, $this->releaseLookups());
+    }
+
+    public function test_a_failed_release_lookup_is_retried_after_five_minutes(): void
+    {
+        $this->fakeLatestRelease(500);
+
+        $this->actingAs($this->admin)->get(route('admin.update.index'))->assertOk();
+        $this->get(route('admin.update.index'))->assertOk();
+        $this->assertSame(1, $this->releaseLookups());
+
+        $this->travel(6)->minutes();
+        $this->get(route('admin.update.index'))->assertOk();
+        $this->assertSame(2, $this->releaseLookups());
+    }
+
+    public function test_release_lookups_give_up_after_ten_seconds(): void
+    {
+        $this->assertLessThanOrEqual(10, config('limits.timeouts.github_api'));
+    }
+
     public function test_member_cannot_view_update_page(): void
     {
         $response = $this->actingAs($this->member)
@@ -171,6 +223,30 @@ class UpdateControllerTest extends TestCase
         $this->assertStringContainsString('pg_dump', $response->json('message'));
     }
 
+    public function test_a_web_backup_keeps_running_past_the_request_limit_and_a_closed_browser(): void
+    {
+        ignore_user_abort(false);
+        set_time_limit(30);
+        $this->mock(UpdateService::class, function ($mock) {
+            $mock->shouldReceive('createBackup')->once()->andReturnUsing(function () {
+                // A browser that gives up, or PHP's request limit, must not
+                // stop the backup between the dump and the archive.
+                $this->assertSame(1, ignore_user_abort());
+                $this->assertSame((string) config('limits.timeouts.update_operation'), ini_get('max_execution_time'));
+
+                return '/backups/backup_x.zip';
+            });
+            $mock->shouldReceive('lastDatabaseBackupMethod')->andReturn('pg_dump');
+        });
+
+        try {
+            $this->actingAs($this->admin)->postJson(route('admin.update.backup'))->assertOk();
+        } finally {
+            ignore_user_abort(false);
+            set_time_limit(0);
+        }
+    }
+
     public function test_backup_response_surfaces_a_database_backup_failure(): void
     {
         $this->mock(UpdateService::class, function ($mock) {
@@ -193,16 +269,16 @@ class UpdateControllerTest extends TestCase
             'organization_id' => $tenant->id, 'role' => 'admin',
         ]);
         $this->mock(UpdateService::class, function ($mock) {
-            foreach (['getCurrentVersion', 'getLatestRelease', 'isUpdateAvailable', 'listBackups', 'update', 'createBackup', 'restoreFromBackup', 'recover', 'interruptedOperation', 'discardInterrupted', 'isRecordedBackup'] as $method) {
+            foreach (['getCurrentVersion', 'getLatestRelease', 'isUpdateAvailable', 'listBackups', 'update', 'createBackup', 'restoreFromBackup', 'recover', 'interruptedOperation', 'discardInterrupted', 'isRecordedBackup', 'requestUpdate', 'withdrawRequest'] as $method) {
                 $mock->shouldNotReceive($method);
             }
         });
         $this->actingAs($admin);
 
-        foreach (['index', 'check', 'backups.list'] as $route) {
+        foreach (['index', 'check', 'status', 'backups.list'] as $route) {
             $this->get(route('admin.update.'.$route))->assertForbidden();
         }
-        foreach (['prepare', 'perform', 'backup', 'restore', 'recover', 'discard'] as $route) {
+        foreach (['prepare', 'perform', 'withdraw', 'backup', 'restore', 'recover', 'discard'] as $route) {
             $this->postJson(route('admin.update.'.$route), ['backup_file' => 'backup_known.zip'])->assertForbidden();
         }
         $this->deleteJson(route('admin.update.backup.delete'), ['backup_file' => 'backup_known.zip'])->assertForbidden();
@@ -363,6 +439,7 @@ class UpdateControllerTest extends TestCase
             $mock->shouldReceive('isUpdateAvailable')->andReturn(false);
             $mock->shouldReceive('listBackups')->andReturn([]);
             $mock->shouldReceive('interruptedOperation')->andReturn($interrupted);
+            $mock->shouldReceive('waitingRequest')->andReturn(null);
         });
 
         $this->actingAs($this->admin)->get(route('admin.update.index'))

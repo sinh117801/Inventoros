@@ -1,5 +1,126 @@
 # Upgrade Guide
 
+## Upgrading from v3.3.1 to v3.3.2
+
+No migrations and no configuration changes.
+
+- **Source installs:** run `composer install`; exports now use openspout/openspout. It needs no
+  new PHP extensions.
+- **`EXCEL_CACHE_DRIVER=batch`** is no longer needed for product, order or user exports; it still
+  applies to imports, report exports and the activity log export.
+- **Plugins and custom code:** `items()` on `Order`, `PurchaseOrder` and `Shipment` is now ordered
+  by id. Code that needs another order must call `reorder()` first. That covers `orderBy`, `latest`,
+  `oldest` or `orderByDesc` chained on these relations or added in an eager-load closure,
+  `lazyByIdDesc` and `chunkByIdDesc`, and `groupBy`, `distinct()->pluck()` or raw aggregate selects
+  (PostgreSQL and strict MySQL reject those without `reorder()`). Plain `count`, `sum`, `max`,
+  `exists`, `withCount` and `whereHas` are unaffected.
+- **Docker:** `docker-compose.prod.yml` now runs `ghcr.io/inventoros/inventoros:3.3.2`. Images
+  from 3.3.2 on can be verified with `gh attestation verify`; GHCR may also list a
+  `sha256-<digest>` tag that holds the attestation.
+
+## Upgrading from v3.3.0 to v3.3.1
+
+No migrations and no configuration changes. **Docker:** `docker-compose.prod.yml` now runs
+`ghcr.io/inventoros/inventoros:3.3.1`.
+
+## Upgrading from v3.2.7 to v3.3.0
+
+Run the migrations (`php artisan migrate --force`; the Docker image and the in-app updater do
+this for you). They add `approval_kind`, `reversal_transfer_id` and `undo_transfer_id` to
+`stock_transfers`.
+
+- **The scheduler now runs updates you start from the Updates page** when it is running with the
+  same PHP version and OS user as the web server. On cPanel, make sure the cron entry for
+  `schedule:run` uses the same PHP version as the site. To keep updates in the browser request,
+  set `INVENTOROS_UPDATE_VIA_SCHEDULER=false`.
+- **Updates and restores wait for running background jobs** (up to
+  `INVENTOROS_UPDATE_DRAIN_SECONDS`, default 120 seconds) and refuse if they are still running.
+  Try again once the queue is quiet.
+- **Scripts that run `php artisan app:update`:** exit code 2 now also means jobs are running or an
+  update is waiting for the scheduler.
+- **Exports and order imports are not retried** after a failure; start them again.
+- **Database minimums** in the docs are now MySQL 8.4, MariaDB 10.11 and PostgreSQL 15. Older
+  servers keep working for now; plan an upgrade.
+- **Review-after mode** is off; organizations keep "approve before" until an administrator
+  changes it.
+- **Docker:** `docker-compose.prod.yml` now runs `ghcr.io/inventoros/inventoros:3.3.0`.
+
+## Upgrading from v3.2.6 to v3.2.7
+
+Run the migrations (`php artisan migrate --force`; the Docker image and the in-app updater do
+this for you). One adds an index on scan history.
+
+- **Scripts that run `php artisan app:update`:** exit code 2 now means it refused to start (it
+  was 1), and GitHub being unreachable exits 1 (it was 0). With `--restore --no-interaction`
+  add `--force`.
+- **Pre-update backups:** after each successful update only the three newest are kept. Backups
+  made by the updater in 3.2.6 and earlier are named `backup_<date>.zip`, so they count as
+  backups you took yourself and are never deleted automatically; remove them from the Updates
+  page when you no longer need them.
+- **Docker:** `docker-compose.prod.yml` now runs `ghcr.io/inventoros/inventoros:3.2.7` unless
+  `INVENTOROS_IMAGE` in `.env` says otherwise. Files downloaded before 3.2.7 used `latest`;
+  download the new file or set `INVENTOROS_IMAGE` to the release you want. `install.sh` needs
+  `--allow-major` to move to a new major version.
+- **SQLite:** the database now runs in WAL mode, which keeps `-wal` and `-shm` files next to
+  it. On NFS or SMB set `DB_SQLITE_JOURNAL_MODE=delete`. Stop queue workers before
+  `migrate:fresh` or `db:wipe` in development.
+- **Health checks:** `/up` answers 500 while the database is unreachable.
+- **Reports:** Created filters use the organization's time zone and order dates are calendar
+  days, so saved and scheduled reports of organizations outside UTC may include slightly
+  different rows.
+- **Retention:** scan history is kept `SCAN_HISTORY_DAYS` days (default 180); failed jobs are
+  deleted after 30 days.
+
+## Upgrading from v3.2.5 to v3.2.6
+
+Run the migrations (`php artisan migrate --force`; the Docker image and the in-app updater do
+this for you). They add an index on `scan_sessions (organization_id, shipment_id)` and store
+`verify_serial_substitution = false` for every existing organization.
+
+- **Record free serials at Verify is off for your organizations.** Turn it on under
+  **Settings > Organization > Scan station** if packers should be able to record a free serial
+  they scanned in place of an assigned one. New organizations have it on.
+- **Blind receipt of a variant kept in bins needs a location**, as products already did. A
+  variant with no bins (and a product with no location) is still received without one.
+- **Scanning a product sold by variant** to move it is refused; scan the variant instead.
+- **Finished Verify sessions can change after Done:** recording the serial of an Unreadable unit
+  from History updates the session summary (`without_serial`, `resolved_serials`). Scans and
+  activity log entries are never rewritten.
+- **New scan action** `resolve_serial` and its History route; plugins that list scan actions
+  should expect it.
+- **Plugins:** `TrackedStockAllocationService::applyScannedSerial()` takes an optional fourth
+  `array $context = []`; existing calls are unaffected.
+
+## Upgrading from v3.2.4 to v3.2.5
+
+Run the migrations (`php artisan migrate --force`; the Docker image and the in-app updater do this
+for you). The migration adds `parent_token_id` and an index to `personal_access_tokens`.
+
+- **Minted tokens are revoked with their parent.** Revoking a token (`DELETE /api/v1/tokens/{id}`,
+  `POST /api/v1/logout`, **Settings > API tokens**, a password reset, an administrator setting the
+  password, or removing a member) now also revokes every token minted from it with
+  `POST /api/v1/tokens`. Tokens created before 3.2.5 have no parent and are not linked: if a token
+  leaked before you upgraded, revoke the tokens minted from it by hand in **Settings > API tokens**,
+  in each organization. Create long-lived integration tokens in **Settings > API tokens** rather
+  than minting them from a token you will revoke.
+- **Customer portal sign-in limit.** 20 wrong passwords for one contact within an hour pause that
+  contact's portal sign-in, except in browsers that signed in to the contact before. Clear it from
+  the customer's page or with
+  `php artisan inventoros:unlock-sign-in <email> --portal --organization=<slug>`.
+- **Security events in the application log.** Each security event is also written to the
+  application log at `warning` level. If you ship logs to a collector, expect these lines; if your
+  log level is above `warning`, lower it to keep them. On cPanel and manual installs the default
+  log is `storage/logs/laravel.log`.
+- **Renamed event.** The console two-factor unlock is recorded as `two_factor.unlocked`. Activity
+  log filters or alerts on the new console unlock events should use `auth.sign_in_unlocked`,
+  `portal.sign_in_unlocked` and `two_factor.unlocked`.
+- **Scheduled reports** are sent through the organization's mailer, like the test email. If your
+  reports used to arrive through the server's default mailer, check the organization's mail
+  settings.
+- **Return notes.** Returns gain an internal notes field that the portal never shows. Notes written
+  before 3.2.5 stay in the customer-visible Notes field.
+- **New API tokens** in **Settings > API tokens** default to a 90-day lifetime.
+
 ## Upgrading from v3.2.3 to v3.2.4
 
 No migrations, commands or settings. This release narrows what users without the matching

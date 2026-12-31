@@ -26,6 +26,7 @@ use App\Domains\Stock\Exceptions\InsufficientStockException;
 use App\Domains\Stock\Models\StockAdjustment;
 use App\Domains\Stock\Models\StockAdjustmentRequest;
 use App\Domains\Stock\Models\StockTransfer;
+use App\Domains\Stock\Services\InventoryWorkflowLock;
 use App\Domains\Stock\Services\StockReservationService;
 use App\Domains\Stock\Services\StockTransferService;
 use App\Domains\Stock\Services\WarehouseAccessService;
@@ -35,6 +36,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * The approval workflows for purchase orders, manual stock adjustments and
@@ -51,7 +53,10 @@ use Illuminate\Support\Facades\DB;
  *  - a held stock adjustment only moves stock on approval, through
  *    StockAdjustment::adjust()/adjustVariant() with negative stock re-checked;
  *  - a held transfer marked complete_on_approval (a scan station move) is
- *    completed on approval, as the approver, or the approval is refused.
+ *    completed on approval, as the approver, or the approval is refused;
+ *  - a reviewed transfer (a scan station move booked in review-after mode)
+ *    is acknowledged on approval, and moved back by a second transfer on
+ *    rejection, or the rejection is refused and the review stays open.
  */
 final class ApprovalService
 {
@@ -151,10 +156,28 @@ final class ApprovalService
     /**
      * Hold a newly created transfer for approval when the organization
      * requires it. A no-op otherwise.
+     *
+     * $origin is where the caller created it (StockTransfer::ORIGIN_*),
+     * never request data. A reversal is never held. In review-after mode a
+     * scan station move is not held either: it is marked for review here,
+     * so the decision is taken once, and raiseTransferReview() raises the
+     * review after the move is booked.
      */
-    public function holdTransferIfRequired(StockTransfer $transfer, User $user): StockTransfer
+    public function holdTransferIfRequired(StockTransfer $transfer, User $user, string $origin = StockTransfer::ORIGIN_MANUAL): StockTransfer
     {
-        if (! ApprovalSettings::forOrganization($transfer->organization_id)->stockTransfersEnabled) {
+        if ($origin === StockTransfer::ORIGIN_REVERSAL) {
+            return $transfer;
+        }
+
+        $settings = ApprovalSettings::forOrganization($transfer->organization_id);
+
+        if (! $settings->stockTransfersEnabled) {
+            return $transfer;
+        }
+
+        if ($origin === StockTransfer::ORIGIN_STATION && $settings->reviewsStationTransfers()) {
+            $transfer->forceFill(['approval_kind' => StockTransfer::KIND_REVIEW])->save();
+
             return $transfer;
         }
 
@@ -173,10 +196,43 @@ final class ApprovalService
     }
 
     /**
+     * Raise a booked scan station move for review (review-after mode): it
+     * goes in front of the approvers like a held transfer, but its goods
+     * have already moved. Approving it acknowledges it; rejecting it moves
+     * the goods back with a second transfer (see decide()). A no-op unless
+     * holdTransferIfRequired() marked the transfer for review. Call it in
+     * the transaction that booked the move; approvers are told after commit.
+     */
+    public function raiseTransferReview(StockTransfer $transfer, User $user): StockTransfer
+    {
+        if (! $transfer->isReview() || $transfer->approval_status !== null) {
+            return $transfer;
+        }
+
+        $transfer->forceFill([
+            'approval_status' => StockTransfer::APPROVAL_PENDING,
+            'approval_requested_by' => $user->id,
+            'approval_requested_at' => now(),
+        ])->save();
+
+        $this->log($transfer, $user, 'approval_requested', "Transfer {$transfer->transfer_number} was booked at the scan station and is waiting for review");
+
+        DB::afterCommit(fn () => $this->notifyApprovers(self::STOCK_TRANSFER, $transfer, $user));
+        DB::afterCommit(fn () => $this->announceRequest(self::STOCK_TRANSFER, $transfer, $user));
+
+        return $transfer;
+    }
+
+    /**
      * @throws ApprovalException when the transfer may not ship or complete yet
      */
     public function assertTransferMayProceed(StockTransfer $transfer): void
     {
+        // A review is raised after the move: it never holds the transfer.
+        if ($transfer->isReview()) {
+            return;
+        }
+
         if ($transfer->approval_status === StockTransfer::APPROVAL_PENDING) {
             throw ApprovalException::invalidState("Transfer {$transfer->transfer_number} is waiting for approval.");
         }
@@ -377,8 +433,17 @@ final class ApprovalService
 
         $status = $approve ? 'approved' : 'rejected';
         $completed = false;
+        $reversal = null;
 
-        $decided = DB::transaction(function () use ($user, $type, $subject, $approve, $notes, $status, &$completed) {
+        $decided = DB::transaction(function () use ($user, $type, $subject, $approve, $notes, $status, &$completed, &$reversal) {
+            // Rejecting a review creates a transfer, which takes the
+            // organization's inventory workflow lock: take it before the row
+            // lock, in the order StockTransferService::create() uses. (Only
+            // the kind is read unlocked; it never changes.)
+            if ($type === self::STOCK_TRANSFER && ! $approve && $subject->isReview()) {
+                InventoryWorkflowLock::acquire((int) $subject->organization_id);
+            }
+
             /** @var PurchaseOrder|StockTransfer|StockAdjustmentRequest $locked */
             $locked = $subject::withoutGlobalScope(OrganizationScope::class)->whereKey($subject->getKey())->lockForUpdate()->firstOrFail();
 
@@ -402,6 +467,17 @@ final class ApprovalService
                     $decision['stock_adjustment_id'] = $this->applyHeldAdjustment($locked)->id;
                 }
                 $locked->forceFill($decision + ['status' => $status])->save();
+            } elseif ($type === self::STOCK_TRANSFER && $locked->isReview()) {
+                // Already booked: approving acknowledges it, rejecting moves
+                // the goods back. Nothing is cancelled or deleted, and when
+                // the goods cannot be moved back the whole decision rolls
+                // back, so the review stays open.
+                if (! $approve) {
+                    $this->assertReviewNotUndone($locked);
+                    $reversal = $this->reverseReviewedTransfer($locked, $user);
+                    $decision['reversal_transfer_id'] = $reversal->id;
+                }
+                $locked->forceFill($decision + ['approval_status' => $status])->save();
             } else {
                 $decision['approval_status'] = $status;
                 if ($type === self::STOCK_TRANSFER && ! $approve) {
@@ -421,12 +497,25 @@ final class ApprovalService
                 $locked,
                 $user,
                 $status,
-                ucfirst($status).($completed ? ' and completed' : '')." {$summary['title']}".($notes ? ": {$notes}" : ''),
-                ['notes' => $notes] + ($completed ? ['completed' => true] : []),
+                match (true) {
+                    $reversal !== null => "Rejected {$summary['title']} and reversed it by transfer {$reversal->transfer_number}",
+                    $approve && $type === self::STOCK_TRANSFER && $locked->isReview() => "Acknowledged {$summary['title']}",
+                    default => ucfirst($status).($completed ? ' and completed' : '')." {$summary['title']}",
+                }.($notes ? ": {$notes}" : ''),
+                ['notes' => $notes]
+                    + ($completed ? ['completed' => true] : [])
+                    + ($reversal !== null ? ['reversal_transfer' => $reversal->transfer_number] : []),
             );
 
             return $locked;
         });
+
+        // The decision itself says whether it booked the transfer; nothing
+        // re-derives it from the transfer's state afterwards. A review is
+        // never booked by its decision: it was booked when it was raised.
+        if ($decided instanceof StockTransfer) {
+            $decided->bookedByApproval = $completed;
+        }
 
         DB::afterCommit(fn () => $this->notifyRequester($type, $decided, $user, $status, $notes, $completed));
         DB::afterCommit(fn () => do_action('approval_decided', $this->describe($type, $decided), $decided, $status, $user, $notes));
@@ -455,6 +544,79 @@ final class ApprovalService
             $reason = $e instanceof ModelNotFoundException ? __('A product or location on it no longer exists.') : __($e->getMessage());
 
             throw ApprovalException::invalidState(__('Transfer :transfer could not be completed: :reason', [
+                'transfer' => $transfer->transfer_number,
+                'reason' => $reason,
+            ]));
+        }
+    }
+
+    /**
+     * A reviewed move undone at the scan station has had its goods moved
+     * back already (or will have, once a held undo is approved). Reversing
+     * it again would book the goods back twice whenever the destination bin
+     * holds other units, so the rejection is refused while that undo stands;
+     * it can be acknowledged instead. A cancelled or rejected undo moved
+     * nothing back and does not count. Called under the workflow lock the
+     * station's undo takes too.
+     *
+     * @throws ApprovalException when the move was already undone
+     */
+    private function assertReviewNotUndone(StockTransfer $transfer): void
+    {
+        if ($transfer->undo_transfer_id === null) {
+            return;
+        }
+
+        $undo = StockTransfer::withoutGlobalScope(OrganizationScope::class)->find($transfer->undo_transfer_id);
+        if ($undo === null || $undo->status === 'cancelled' || $undo->approval_status === StockTransfer::APPROVAL_REJECTED) {
+            return;
+        }
+
+        throw ApprovalException::invalidState(__('Transfer :transfer was already undone at the scan station (:undo). Acknowledge it instead.', [
+            'transfer' => $transfer->transfer_number,
+            'undo' => $undo->transfer_number,
+        ]));
+    }
+
+    /**
+     * Move the goods of a rejected review back: a second transfer from its
+     * destination to its source with the same lines, created and completed
+     * as the approver through the transfer service, so warehouse access and
+     * the destination bin are checked as on the transfer screen. It is
+     * never held for approval. Runs inside the decision's transaction: when
+     * the goods cannot be moved back (they have moved on, or the approver
+     * cannot reach the destination) the rejection is rolled back with the
+     * reason, and the review stays pending.
+     *
+     * @throws ApprovalException when the move cannot be reversed
+     */
+    private function reverseReviewedTransfer(StockTransfer $transfer, User $approver): StockTransfer
+    {
+        // Resolved here: the transfer service itself depends on this one.
+        $transfers = app(StockTransferService::class);
+        $transfer->loadMissing('items');
+
+        try {
+            $reversal = $transfers->create((int) $transfer->organization_id, $approver, [
+                'from_location_id' => $transfer->to_location_id,
+                'to_location_id' => $transfer->from_location_id,
+                'notes' => __('Reverses transfer :transfer, whose review was rejected.', ['transfer' => $transfer->transfer_number]),
+                'items' => $transfer->items->map(fn ($item): array => [
+                    'product_id' => $item->product_id,
+                    'product_variant_id' => $item->product_variant_id,
+                    'quantity' => $item->quantity,
+                ])->all(),
+            ], StockTransfer::ORIGIN_REVERSAL);
+
+            return $transfers->complete($reversal, $approver);
+        } catch (BusinessRuleException|AuthorizationException|ModelNotFoundException|ValidationException $e) {
+            $reason = match (true) {
+                $e instanceof ModelNotFoundException => __('A product or location on it no longer exists.'),
+                $e instanceof ValidationException => (string) collect($e->errors())->flatten()->first(),
+                default => __($e->getMessage()),
+            };
+
+            throw ApprovalException::invalidState(__('Transfer :transfer could not be reversed: :reason', [
                 'transfer' => $transfer->transfer_number,
                 'reason' => $reason,
             ]));
@@ -728,7 +890,7 @@ final class ApprovalService
         $pos = PurchaseOrder::withoutGlobalScope(OrganizationScope::class)->with(['supplier', 'approvalRequester', 'approver'])
             ->where('organization_id', $orgId)->where('approval_requested_by', $user->id)
             ->whereNotNull('approval_status')->latest('approval_requested_at')->limit($limit)->get();
-        $transfers = StockTransfer::withoutGlobalScope(OrganizationScope::class)->with(['fromLocation', 'toLocation', 'transferredBy', 'approver'])->withCount('items')
+        $transfers = StockTransfer::withoutGlobalScope(OrganizationScope::class)->with(['fromLocation', 'toLocation', 'transferredBy', 'approver', 'reversalTransfer:id,transfer_number'])->withCount('items')
             ->where('organization_id', $orgId)->where('approval_requested_by', $user->id)
             ->whereNotNull('approval_status')->latest('approval_requested_at')->limit($limit)->get();
         $adjustments = StockAdjustmentRequest::withoutGlobalScope(OrganizationScope::class)->with(['product', 'variant', 'requester', 'approver'])
@@ -832,6 +994,8 @@ final class ApprovalService
             ],
         };
 
+        $review = $type === self::STOCK_TRANSFER && $subject->isReview();
+
         return [
             'type' => $type,
             'id' => $subject->id,
@@ -841,22 +1005,52 @@ final class ApprovalService
             'approver' => $subject->relationLoaded('approver') ? $subject->approver?->name : null,
             'approved_at' => $subject->approved_at?->toIso8601String(),
             'notes' => $subject->approval_notes,
-            // A scan station move: approving it also books the transfer.
-            'complete_on_approval' => $type === self::STOCK_TRANSFER && (bool) $subject->complete_on_approval,
+            // A scan station move held for approval: approving it also books
+            // the transfer. Never for a review, which is booked already.
+            'complete_on_approval' => $type === self::STOCK_TRANSFER && ! $review && (bool) $subject->complete_on_approval,
             // The transfer's own status (pending, prepared, in_transit,
             // completed or cancelled), so a
             // client sees whether approving it also booked it.
             'transfer_status' => $type === self::STOCK_TRANSFER ? $subject->status : null,
+            // `approval`: decided before it goes ahead. `review`: a scan
+            // station move booked at once (review-after mode); approving it
+            // acknowledges it, rejecting it moves the goods back.
+            'kind' => $review ? 'review' : 'approval',
+            // The transfer number that moved a rejected review back.
+            'reversal_transfer' => $review ? self::reversedBy($subject) : null,
         ] + $base;
     }
 
     /**
      * Whether approving $decided also booked it: a scan station move, whose
-     * goods had already moved, is completed by its approval.
+     * goods had already moved, is completed by its approval. Read from the
+     * model approve() returned; only a stock transfer can be booked, and a
+     * model read back from the database is never reported as booked.
      */
     public static function bookedOnApproval(Model $decided): bool
     {
-        return $decided instanceof StockTransfer && $decided->complete_on_approval && $decided->status === 'completed';
+        return $decided instanceof StockTransfer && $decided->bookedByApproval;
+    }
+
+    /**
+     * Whether $decided is a reviewed scan station move: booked when it was
+     * raised, so approving it acknowledges it and rejecting it reverses it.
+     */
+    public static function isReview(Model $decided): bool
+    {
+        return $decided instanceof StockTransfer && $decided->isReview();
+    }
+
+    /**
+     * The number of the transfer that moved a rejected review back, or null.
+     */
+    public static function reversedBy(Model $decided): ?string
+    {
+        if (! $decided instanceof StockTransfer || $decided->reversal_transfer_id === null) {
+            return null;
+        }
+
+        return $decided->reversalTransfer?->transfer_number;
     }
 
     // ==================== NOTIFY / LOG ====================

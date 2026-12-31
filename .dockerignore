@@ -17,6 +17,10 @@ public/build
 public/hot
 public/storage
 
+# Stray logs (CI checks write theirs to $RUNNER_TEMP, never here)
+*.log
+**/*.log
+
 # Local storage / cache
 storage/framework/cache/data/*
 storage/framework/sessions/*
@@ -40,6 +44,7 @@ database/seeders/**/DemoDataSeeder.php
 .phpunit.result.cache
 .phpunit.cache
 phpunit.xml
+phpstan*.neon
 .editorconfig
 .styleci.yml
 .idea
