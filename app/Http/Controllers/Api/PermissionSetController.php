@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Domains\Organizations\Models\PermissionSet;
 use App\Domains\Organizations\Models\User;
+use App\Http\Controllers\Api\Concerns\HandlesApiResponses;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\CheckApiPermission;
 use App\Http\Requests\Api\PermissionSet\StorePermissionSetRequest;
@@ -19,6 +20,8 @@ use Illuminate\Http\Request;
  */
 class PermissionSetController extends Controller
 {
+    use HandlesApiResponses;
+
     /**
      * List permission sets.
      */
@@ -30,7 +33,7 @@ class PermissionSetController extends Controller
 
         $sets = PermissionSet::forOrganization($organizationId)
             ->active()
-            ->when($request->input('category'), function ($query, $category) {
+            ->when($this->filter($request, 'category'), function ($query, $category) {
                 $query->inCategory($category);
             })
             ->when($request->input('templates_only'), function ($query) {
@@ -76,7 +79,7 @@ class PermissionSetController extends Controller
         $set = PermissionSet::create($validated);
 
         return response()->json([
-            'message' => 'Permission set created successfully',
+            'message' => __('Permission set created successfully'),
             'data' => [
                 'id' => $set->id,
                 'name' => $set->name,
@@ -100,7 +103,7 @@ class PermissionSetController extends Controller
         // Ensure user can view this set
         if (! $permissionSet->is_template &&
             $permissionSet->organization_id !== $request->user()->organization_id) {
-            return response()->json(['message' => 'Permission set not found'], 404);
+            return response()->json(['message' => __('Permission set not found')], 404);
         }
 
         return response()->json([
@@ -131,7 +134,7 @@ class PermissionSetController extends Controller
         // Cannot edit templates or sets from other organizations
         if ($permissionSet->is_template ||
             $permissionSet->organization_id !== $request->user()->organization_id) {
-            return response()->json(['message' => 'Cannot modify this permission set'], 403);
+            return response()->json(['message' => __('Cannot modify this permission set')], 403);
         }
 
         $validated = $request->validated();
@@ -148,7 +151,7 @@ class PermissionSetController extends Controller
         $permissionSet->update($validated);
 
         return response()->json([
-            'message' => 'Permission set updated successfully',
+            'message' => __('Permission set updated successfully'),
             'data' => [
                 'id' => $permissionSet->id,
                 'name' => $permissionSet->name,
@@ -171,20 +174,20 @@ class PermissionSetController extends Controller
         // Cannot delete templates or sets from other organizations
         if ($permissionSet->is_template ||
             $permissionSet->organization_id !== $request->user()->organization_id) {
-            return response()->json(['message' => 'Cannot delete this permission set'], 403);
+            return response()->json(['message' => __('Cannot delete this permission set')], 403);
         }
 
         // Check if any roles are using this set
         if ($permissionSet->roles()->count() > 0) {
             return response()->json([
-                'message' => 'Cannot delete permission set: it is currently assigned to roles',
+                'message' => __('Cannot delete permission set: it is currently assigned to roles'),
             ], 422);
         }
 
         $permissionSet->delete();
 
         return response()->json([
-            'message' => 'Permission set deleted successfully',
+            'message' => __('Permission set deleted successfully'),
         ]);
     }
 
@@ -233,7 +236,7 @@ class PermissionSetController extends Controller
 
         if ($exceeds !== []) {
             return response()->json([
-                'message' => 'You cannot include permissions you do not hold: '.implode(', ', $exceeds),
+                'message' => __('You cannot include permissions you do not hold: :permissions', ['permissions' => implode(', ', $exceeds)]),
                 'error' => 'forbidden',
             ], 403);
         }

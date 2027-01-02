@@ -101,6 +101,53 @@ final class OrderMoneyRangeTest extends TestCase
         $this->assertSame(99, (int) $this->product->fresh()->stock);
     }
 
+    public function test_web_order_text_longer_than_its_column_is_a_field_error(): void
+    {
+        // customer_address and notes are TEXT columns (64 KB on MySQL), so a
+        // longer value failed the insert instead of coming back to the form.
+        $tooLong = ['customer_address' => str_repeat('a', 70000), 'notes' => str_repeat('n', 70000)];
+        $this->actingAs($this->admin);
+
+        $this->post(route('orders.store'), $this->webOrder($tooLong))->assertSessionHasErrors(array_keys($tooLong));
+        $this->assertSame(0, Order::count());
+
+        $order = app(OrderService::class)->create($this->webOrder(['notes' => 'Kept']), $this->admin);
+        $this->put(route('orders.update', $order), $this->webOrder($tooLong))->assertSessionHasErrors(array_keys($tooLong));
+        $this->assertSame('Kept', $order->fresh()->notes);
+    }
+
+    public function test_a_long_order_address_or_note_saved_elsewhere_can_be_resaved_unchanged(): void
+    {
+        // PostgreSQL and SQLite hold TEXT past 16,000 characters, so a longer
+        // value written by an import or another surface must not make the
+        // edit form unsavable while it is left as it is.
+        $long = str_repeat('x', 20000);
+        $this->actingAs($this->admin);
+        $order = app(OrderService::class)->create($this->webOrder(), $this->admin);
+        $order->forceFill(['customer_address' => $long, 'notes' => $long])->save();
+
+        $this->put(route('orders.update', $order), $this->webOrder(['customer_name' => 'Renamed', 'customer_address' => $long, 'notes' => $long]))
+            ->assertSessionHasNoErrors();
+        $this->assertSame('Renamed', $order->fresh()->customer_name);
+
+        $this->put(route('orders.update', $order), $this->webOrder(['notes' => $long.'y']))->assertSessionHasErrors('notes');
+    }
+
+    public function test_web_order_date_outside_its_timestamp_column_is_a_field_error(): void
+    {
+        // order_date is a TIMESTAMP column: MySQL and MariaDB hold 1970 to
+        // January 2038 and fail the insert for a typed year such as 2205.
+        $this->actingAs($this->admin);
+
+        $this->post(route('orders.store'), $this->webOrder(['order_date' => '2205-03-01']))->assertSessionHasErrors('order_date');
+        $this->post(route('orders.store'), $this->webOrder(['order_date' => '1925-03-01']))->assertSessionHasErrors('order_date');
+        $this->assertSame(0, Order::count());
+
+        $order = app(OrderService::class)->create($this->webOrder(), $this->admin);
+        $this->put(route('orders.update', $order), $this->webOrder(['order_date' => '2205-03-01']))->assertSessionHasErrors('order_date');
+        $this->put(route('orders.update', $order), $this->webOrder(['order_date' => '2038-01-18']))->assertSessionHasNoErrors();
+    }
+
     public function test_rest_refuses_amounts_larger_than_an_order_holds(): void
     {
         Sanctum::actingAs($this->admin, ['*']);

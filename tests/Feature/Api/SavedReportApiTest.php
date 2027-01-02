@@ -9,6 +9,7 @@ use App\Models\SavedReport;
 use App\Models\System\SystemSetting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Laravel\Sanctum\Sanctum;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -185,6 +186,86 @@ class SavedReportApiTest extends TestCase
         ]);
     }
 
+    public function test_changing_the_data_source_needs_its_columns(): void
+    {
+        Sanctum::actingAs($this->admin);
+
+        $report = $this->createSavedReport(['data_source' => 'products', 'columns' => ['name', 'sku', 'stock']]);
+
+        // The product columns used to be kept under the new source, leaving
+        // a report that could no longer run.
+        $this->putJson("/api/v1/reports/{$report->id}", ['data_source' => 'orders'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('columns');
+
+        $this->assertSame('products', $report->fresh()->data_source);
+
+        $this->putJson("/api/v1/reports/{$report->id}", ['data_source' => 'orders', 'columns' => ['order_number', 'total']])
+            ->assertOk();
+
+        $this->assertSame(['order_number', 'total'], $report->fresh()->columns);
+        $this->getJson("/api/v1/reports/{$report->id}")->assertOk();
+
+        // Resending the current source (a full-body client) needs no columns.
+        $this->putJson("/api/v1/reports/{$report->id}", ['name' => 'Renamed', 'data_source' => 'orders'])->assertOk();
+        $this->assertSame(['order_number', 'total'], $report->fresh()->columns);
+    }
+
+    public function test_the_number_of_filters_and_columns_is_bounded(): void
+    {
+        Sanctum::actingAs($this->admin);
+
+        // Each filter is a condition in the report query; no source has
+        // anywhere near this many columns. Same caps as the report builder.
+        $filters = array_fill(0, 51, ['field' => 'name', 'operator' => 'contains', 'value' => 'a']);
+        $columns = array_fill(0, 101, 'name');
+        $base = ['name' => 'Big', 'data_source' => 'products'];
+
+        $this->postJson('/api/v1/reports', $base + ['columns' => ['name'], 'filters' => $filters])
+            ->assertStatus(422)->assertJsonValidationErrors('filters');
+        $this->postJson('/api/v1/reports', $base + ['columns' => $columns])
+            ->assertStatus(422)->assertJsonValidationErrors('columns');
+
+        $report = $this->createSavedReport();
+        $this->putJson("/api/v1/reports/{$report->id}", ['filters' => $filters])
+            ->assertStatus(422)->assertJsonValidationErrors('filters');
+        $this->putJson("/api/v1/reports/{$report->id}", ['columns' => $columns])
+            ->assertStatus(422)->assertJsonValidationErrors('columns');
+
+        $this->postJson('/api/v1/reports', $base + ['columns' => ['name'], 'filters' => array_slice($filters, 0, 50)])
+            ->assertStatus(201);
+    }
+
+    public function test_sending_null_clears_the_optional_report_fields(): void
+    {
+        Sanctum::actingAs($this->admin);
+
+        $report = $this->createSavedReport([
+            'description' => 'Weekly stock list',
+            'filters' => [['field' => 'stock', 'operator' => 'lt', 'value' => '5']],
+            'sort' => ['field' => 'name', 'direction' => 'asc'],
+            'chart_type' => 'bar',
+            'chart_field' => 'stock',
+        ]);
+
+        $this->putJson("/api/v1/reports/{$report->id}", [
+            'description' => null,
+            'filters' => null,
+            'sort' => null,
+            'chart_type' => null,
+            'chart_field' => null,
+        ])->assertOk();
+
+        $report->refresh();
+        $this->assertNull($report->description);
+        $this->assertEmpty($report->filters);
+        $this->assertEmpty($report->sort);
+        $this->assertNull($report->chart_type);
+        $this->assertNull($report->chart_field);
+        $this->assertSame('Test Report', $report->name);
+        $this->assertSame(['name', 'sku', 'stock'], $report->columns);
+    }
+
     public function test_cannot_update_another_users_report(): void
     {
         Sanctum::actingAs($this->otherUser);
@@ -251,6 +332,21 @@ class SavedReportApiTest extends TestCase
         $this->assertStringContainsString(
             'filename=q1q2_stocklevels_2026-11-15.csv',
             (string) $response->headers->get('Content-Disposition'),
+        );
+    }
+
+    public function test_the_export_is_named_on_the_organizations_day(): void
+    {
+        // 08:00 on New Year's Day in Auckland is still New Year's Eve in UTC.
+        $this->organization->update(['timezone' => 'Pacific/Auckland']);
+        Sanctum::actingAs($this->admin);
+        $this->travelTo(Carbon::parse('2026-12-31 19:00:00', 'UTC'));
+
+        $report = $this->createSavedReport(['name' => 'Stock']);
+
+        $this->assertStringContainsString(
+            'filename=stock_2027-01-01.csv',
+            (string) $this->get("/api/v1/reports/{$report->id}/export")->assertOk()->headers->get('Content-Disposition'),
         );
     }
 

@@ -5,9 +5,15 @@ declare(strict_types=1);
 namespace Tests\Feature\Scanning;
 
 use App\Domains\Fulfillment\Services\ShipmentService;
+use App\Domains\Organizations\Models\User;
+use App\Domains\Scanning\Models\Scan;
 use App\Domains\Scanning\Models\ScanSession;
 use App\Domains\Scanning\Support\StationPermissions;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Tests\Feature\Scanning\Concerns\StationWorld;
 use Tests\TestCase;
@@ -107,8 +113,23 @@ final class PermissionsAndIsolationTest extends TestCase
             $this->assertSame($uri, $route->uri(), $name);
             $this->assertContains($method, $route->methods(), $name);
             $this->assertContains('auth', $route->gatherMiddleware(), $name);
-            $this->assertContains('throttle:600,1', $route->gatherMiddleware(), $name);
+            $this->assertContains('throttle:600,1,scan', $route->gatherMiddleware(), $name);
         }
+    }
+
+    public function test_an_id_too_large_for_an_integer_is_not_found_rather_than_a_server_error(): void
+    {
+        $user = $this->workerFor('adjust');
+        $huge = '99999999999999999999';
+
+        $this->actingAs($user)->getJson("/scan/sessions/{$huge}")->assertNotFound();
+        $this->actingAs($user)->postJson("/scan/sessions/{$huge}/scans", ['client_id' => 'c-1'])->assertNotFound();
+        $this->actingAs($user)->postJson("/scan/sessions/{$huge}/complete")->assertNotFound();
+        $this->actingAs($user)->postJson("/scan/sessions/{$huge}/cancel")->assertNotFound();
+        $this->actingAs($user)->postJson("/scan/scans/{$huge}/undo", ['client_id' => 'c-2'])->assertNotFound();
+        $this->actingAs($user)->postJson("/scan/sessions/{$huge}/unreadable/{$huge}/serial", ['serial' => 'S-1'])->assertNotFound();
+        $this->actingAs($this->admin)->post("/approvals/purchase_order/{$huge}/approve")->assertNotFound();
+        $this->actingAs($this->admin)->post("/approvals/purchase_order/{$huge}/reject", ['notes' => 'No'])->assertNotFound();
     }
 
     public function test_another_organization_cannot_use_or_undo_this_organizations_sessions(): void
@@ -148,11 +169,122 @@ final class PermissionsAndIsolationTest extends TestCase
         $this->assertSame(ScanSession::OPEN, ScanSession::find($session)->status);
     }
 
+    public function test_a_colleagues_client_id_does_not_return_their_scan(): void
+    {
+        // The idempotency key is unique per organization. A colleague who
+        // sends the same key must not get this user's scan back as a
+        // "duplicate" (its message names their bin and stock), and their own
+        // scan must not pass for applied.
+        $user = $this->workerFor('adjust');
+        $colleague = $this->workerFor('adjust');
+        $session = $this->sessionId($user, 'adjust');
+        $theirs = $this->sessionId($colleague, 'adjust');
+        $this->scan($user, $session, ['product_id' => $this->bolt->id, 'location_id' => $this->binA->id, 'quantity' => -4, 'type' => 'damage'], 'shared-key')
+            ->assertOk()->assertJsonPath('scan.outcome', 'applied');
+
+        $this->scan($colleague, $theirs, ['product_id' => $this->bolt->id, 'location_id' => $this->binA->id, 'quantity' => -1, 'type' => 'damage'], 'shared-key')
+            ->assertStatus(422)
+            ->assertJsonMissingPath('scan.id');
+
+        $this->assertSame(6, (int) $this->bolt->fresh()->stock);
+        $this->assertSame(1, Scan::where('client_id', 'shared-key')->count());
+    }
+
+    public function test_a_colleague_taking_the_client_id_at_the_same_moment_does_not_return_their_scan(): void
+    {
+        // Both requests pass the "already used?" check; the colleague's row
+        // lands first, so this one's claim hits the unique key.
+        $user = $this->workerFor('adjust');
+        $colleague = $this->workerFor('adjust');
+        $session = $this->sessionId($user, 'adjust');
+        $this->raceClientId($colleague, 'race-key', fn (QueryExecuted $q) => str_starts_with(strtolower($q->sql), 'select')
+            && str_contains($q->sql, 'client_id'), 2);
+
+        $this->scan($user, $session, ['product_id' => $this->bolt->id, 'location_id' => $this->binA->id, 'quantity' => -1, 'type' => 'damage'], 'race-key')
+            ->assertStatus(422)
+            ->assertJsonMissingPath('scan.id');
+
+        $this->assertSame(10, (int) $this->bolt->fresh()->stock);
+        $this->assertSame([$colleague->id], Scan::where('client_id', 'race-key')->pluck('user_id')->map(fn ($id) => (int) $id)->all());
+    }
+
+    public function test_a_colleague_taking_the_client_id_before_a_refusal_is_stored_does_not_return_their_scan(): void
+    {
+        // The scan is refused (more than the bin holds); the colleague's row
+        // lands between the rollback and the stored refusal.
+        $user = $this->workerFor('adjust');
+        $colleague = $this->workerFor('adjust');
+        $session = $this->sessionId($user, 'adjust');
+        $rival = false;
+        Event::listen(TransactionRolledBack::class, function () use ($colleague, &$rival): void {
+            // The scan's own transaction, not an inner one: its claim is gone.
+            if (! $rival && ! Scan::where('client_id', 'refusal-key')->exists()) {
+                $rival = true;
+                $this->rivalScan($colleague, 'refusal-key');
+            }
+        });
+
+        $this->scan($user, $session, ['product_id' => $this->bolt->id, 'location_id' => $this->binA->id, 'quantity' => -50, 'type' => 'damage'], 'refusal-key')
+            ->assertStatus(422)
+            ->assertJsonMissingPath('scan.id');
+
+        $this->assertTrue($rival);
+        $this->assertSame([$colleague->id], Scan::where('client_id', 'refusal-key')->pluck('user_id')->map(fn ($id) => (int) $id)->all());
+    }
+
+    /**
+     * Insert a colleague's scan under $clientId right after the $nth query
+     * matching $when.
+     */
+    private function raceClientId(User $colleague, string $clientId, \Closure $when, int $nth): void
+    {
+        $seen = 0;
+        DB::listen(function (QueryExecuted $query) use ($colleague, $clientId, $when, $nth, &$seen): void {
+            if ($when($query) && ++$seen === $nth) {
+                $this->rivalScan($colleague, $clientId);
+            }
+        });
+    }
+
+    private function rivalScan(User $colleague, string $clientId): void
+    {
+        Scan::create([
+            'organization_id' => $colleague->organization_id, 'user_id' => $colleague->id, 'client_id' => $clientId,
+            'workflow' => 'adjust', 'action' => 'adjust', 'outcome' => Scan::APPLIED, 'message' => 'Colleague private message',
+        ]);
+    }
+
     public function test_opening_the_same_workflow_again_resumes_the_open_session(): void
     {
         $user = $this->workerFor('adjust');
 
         $this->assertSame($this->sessionId($user, 'adjust'), $this->sessionId($user, 'adjust'));
         $this->assertSame(1, ScanSession::count());
+    }
+
+    public function test_two_opens_at_once_share_one_session(): void
+    {
+        // A second device (or a double-submitted open) creates the session
+        // between this request's "is one open?" lookup and its create.
+        $user = $this->workerFor('adjust');
+        $rival = null;
+        DB::listen(function (QueryExecuted $query) use ($user, &$rival): void {
+            if ($rival === null && str_starts_with(strtolower($query->sql), 'select') && str_contains($query->sql, 'scan_sessions')) {
+                $rival = ScanSession::create([
+                    'organization_id' => $user->organization_id, 'user_id' => $user->id,
+                    'workflow' => 'adjust', 'status' => ScanSession::OPEN,
+                ]);
+            }
+        });
+
+        $opened = $this->sessionId($user, 'adjust');
+
+        $this->assertNotNull($rival);
+        $this->assertSame($rival->id, $opened, 'the request that lost the race resumes the winner');
+        $this->assertSame(1, ScanSession::where('status', ScanSession::OPEN)->count());
+
+        // A closed session frees the key: the next open starts a new one.
+        $this->cancel($user, $opened)->assertOk();
+        $this->assertNotSame($opened, $this->sessionId($user, 'adjust'));
     }
 }

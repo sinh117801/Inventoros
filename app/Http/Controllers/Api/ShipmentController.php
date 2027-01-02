@@ -11,6 +11,7 @@ use App\Domains\Fulfillment\Services\ShipmentService;
 use App\Domains\Fulfillment\Services\ShippingRate;
 use App\Domains\Sales\Models\Order;
 use App\Domains\Stock\Services\WarehouseAccessService;
+use App\Http\Controllers\Api\Concerns\HandlesApiResponses;
 use App\Http\Controllers\Controller;
 use Dedoc\Scramble\Attributes\QueryParameter;
 use Illuminate\Http\JsonResponse;
@@ -27,6 +28,8 @@ use Illuminate\Validation\Rule;
  */
 class ShipmentController extends Controller
 {
+    use HandlesApiResponses;
+
     public function __construct(
         private readonly ShipmentService $shipments,
         private readonly CarrierManager $carriers,
@@ -46,7 +49,7 @@ class ShipmentController extends Controller
     {
         $query = Shipment::where('organization_id', $request->user()->organization_id)
             ->with('items.orderItem', 'warehouse')
-            ->when($request->input('status'), fn ($q, $status) => $q->where('status', $status))
+            ->when($this->filterValues($request, 'status'), fn ($q, $statuses) => $q->whereIn('shipments.status', $statuses))
             ->when($request->input('order_id'), fn ($q, $orderId) => $q->where('order_id', $orderId))
             ->when($request->input('carrier'), fn ($q, $carrier) => $q->where('carrier', $carrier))
             ->latest('id');
@@ -129,7 +132,7 @@ class ShipmentController extends Controller
             // mark_shipped only applies to manual tracking; a carrier shipment
             // is shipped after its label is bought.
             if ($validated['carrier'] !== 'manual' && $request->boolean('mark_shipped')) {
-                throw new ShippingException('Buy a label before marking a carrier shipment shipped.');
+                throw new ShippingException(__('Buy a label before marking a carrier shipment shipped.'));
             }
 
             $shipment = $this->shipments->create($order, $validated, $request->user());
@@ -142,7 +145,7 @@ class ShipmentController extends Controller
         }
 
         return response()->json([
-            'message' => 'Shipment created.',
+            'message' => __('Shipment created.'),
             'data' => $shipment->fresh()->toPublicArray(),
         ], 201);
     }
@@ -253,7 +256,7 @@ class ShipmentController extends Controller
     private function assertOwned(Request $request, int|string|null $organizationId): void
     {
         if ((int) $organizationId !== (int) $request->user()->organization_id) {
-            abort(response()->json(['message' => 'Not found', 'error' => 'not_found'], 404));
+            abort(response()->json(['message' => __('Not found'), 'error' => 'not_found'], 404));
         }
     }
 

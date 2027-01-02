@@ -2,13 +2,19 @@
 
 namespace Tests\Feature;
 
+use App\Domains\Notifications\Models\WebhookDelivery;
+use App\Jobs\WebhookDeliveryJob;
 use App\Models\Auth\Organization;
 use App\Models\Role;
 use App\Models\System\SystemSetting;
 use App\Models\User;
 use App\Models\Webhook;
+use App\Support\PublicHostResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Route;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -135,8 +141,8 @@ class WebhookControllerTest extends TestCase
         // Creation and editing happen in modals on the index and show pages,
         // so the resource must not register create/edit routes that point at
         // controller methods which do not exist.
-        $this->assertFalse(\Illuminate\Support\Facades\Route::has('webhooks.create'));
-        $this->assertFalse(\Illuminate\Support\Facades\Route::has('webhooks.edit'));
+        $this->assertFalse(Route::has('webhooks.create'));
+        $this->assertFalse(Route::has('webhooks.edit'));
 
         $this->actingAs($this->admin)
             ->get('/webhooks/create')
@@ -303,5 +309,122 @@ class WebhookControllerTest extends TestCase
             ]);
 
         $response->assertSessionHasErrors(['name', 'url']);
+    }
+
+    private function failedDelivery(Webhook $webhook, string $status = WebhookDelivery::STATUS_FAILED): WebhookDelivery
+    {
+        return WebhookDelivery::create([
+            'webhook_id' => $webhook->id,
+            'organization_id' => $webhook->organization_id,
+            'event' => 'order.created',
+            'payload' => ['id' => 1],
+            'attempts' => 5,
+            'status' => $status,
+        ]);
+    }
+
+    public function test_a_failed_delivery_is_retried_once_however_often_retry_is_clicked(): void
+    {
+        Queue::fake();
+        $delivery = $this->failedDelivery($this->createWebhook());
+
+        $this->actingAs($this->admin)->post(route('webhook-deliveries.retry', $delivery))
+            ->assertSessionHas('success', 'Delivery retry queued');
+        // A double click: the first retry is already queued.
+        $this->actingAs($this->admin)->post(route('webhook-deliveries.retry', $delivery))
+            ->assertSessionHas('error', 'Only a failed delivery can be retried.');
+
+        Queue::assertPushed(WebhookDeliveryJob::class, 1);
+        $this->assertDatabaseHas('webhook_deliveries', ['id' => $delivery->id, 'status' => 'pending', 'attempts' => 0]);
+    }
+
+    public function test_a_delivery_that_succeeded_is_not_sent_again(): void
+    {
+        Queue::fake();
+        $delivery = $this->failedDelivery($this->createWebhook(), WebhookDelivery::STATUS_SUCCESS);
+
+        $this->actingAs($this->admin)->post(route('webhook-deliveries.retry', $delivery))
+            ->assertSessionHas('error', 'Only a failed delivery can be retried.');
+
+        Queue::assertNothingPushed();
+        $this->assertDatabaseHas('webhook_deliveries', ['id' => $delivery->id, 'status' => 'success', 'attempts' => 5]);
+    }
+
+    public function test_a_delivery_of_another_organization_cannot_be_retried(): void
+    {
+        Queue::fake();
+        $other = Organization::create(['name' => 'Other', 'email' => 'other@organization.com', 'currency' => 'USD', 'timezone' => 'UTC']);
+        $delivery = $this->failedDelivery($this->createWebhook(['organization_id' => $other->id]));
+
+        $this->actingAs($this->admin)->post(route('webhook-deliveries.retry', $delivery))->assertForbidden();
+        $this->actingAs($this->member)->post(route('webhook-deliveries.retry', $this->failedDelivery($this->createWebhook())))->assertForbidden();
+
+        Queue::assertNothingPushed();
+        $this->assertDatabaseHas('webhook_deliveries', ['id' => $delivery->id, 'status' => 'failed']);
+    }
+
+    public function test_a_webhook_url_must_be_http_or_https(): void
+    {
+        $webhook = $this->createWebhook();
+
+        // Deliveries refuse any other scheme, so the webhook would never work.
+        foreach (['ftp://example.com/hook', 'file:///etc/passwd', 'gopher://example.com/'] as $url) {
+            $this->actingAs($this->admin)
+                ->post(route('webhooks.store'), ['name' => 'Hook', 'url' => $url, 'events' => ['order.created']])
+                ->assertSessionHasErrors('url');
+            $this->actingAs($this->admin)
+                ->put(route('webhooks.update', $webhook), ['name' => 'Hook', 'url' => $url, 'events' => ['order.created']])
+                ->assertSessionHasErrors('url');
+        }
+
+        $this->assertDatabaseCount('webhooks', 1);
+        $this->assertSame('https://example.com/webhook', $webhook->fresh()->url);
+        $this->actingAs($this->admin)
+            ->post(route('webhooks.store'), ['name' => 'Hook', 'url' => 'http://example.com/hook', 'events' => ['order.created']])
+            ->assertSessionHasNoErrors();
+    }
+
+    public function test_a_delivery_of_a_turned_off_webhook_is_not_retried(): void
+    {
+        Queue::fake();
+        $delivery = $this->failedDelivery($this->createWebhook(['is_active' => false]));
+
+        // The job would mark it failed again without sending anything.
+        $this->actingAs($this->admin)->post(route('webhook-deliveries.retry', $delivery))
+            ->assertSessionHas('error', 'Turn the webhook on to retry its deliveries.');
+
+        Queue::assertNothingPushed();
+        $this->assertDatabaseHas('webhook_deliveries', ['id' => $delivery->id, 'status' => 'failed', 'attempts' => 5]);
+    }
+
+    public function test_a_retry_the_queue_refuses_leaves_the_delivery_retryable(): void
+    {
+        $delivery = $this->failedDelivery($this->createWebhook());
+        // The queue connection is down (for example Redis is unreachable).
+        Queue::shouldReceive('connection')->andThrow(new \RuntimeException('Connection refused'));
+
+        $this->actingAs($this->admin)->post(route('webhook-deliveries.retry', $delivery))
+            ->assertSessionHas('error', 'The retry could not be queued. Try again in a moment.');
+
+        // Still failed, so the retry button is shown and works once the queue is back.
+        $this->assertDatabaseHas('webhook_deliveries', ['id' => $delivery->id, 'status' => 'failed', 'attempts' => 5]);
+    }
+
+    public function test_a_retry_run_on_the_sync_queue_reports_the_endpoints_refusal(): void
+    {
+        config(['queue.default' => 'sync']);
+        $this->mock(PublicHostResolver::class)->shouldReceive('resolve')->with('example.com')->andReturn(['93.184.215.14']);
+        Http::fake(['example.com/*' => Http::response('down for maintenance', 500)]);
+        $delivery = $this->failedDelivery($this->createWebhook());
+
+        // The job ran inline and was refused: the retry was not lost in a queue.
+        $this->actingAs($this->admin)->post(route('webhook-deliveries.retry', $delivery))
+            ->assertSessionHas('error', 'The retry was sent, but the endpoint did not accept it. See the delivery for its answer.');
+
+        Http::assertSentCount(1);
+        $delivery->refresh();
+        $this->assertSame('failed', $delivery->status);
+        $this->assertSame(1, (int) $delivery->attempts);
+        $this->assertSame(500, (int) $delivery->response_status);
     }
 }

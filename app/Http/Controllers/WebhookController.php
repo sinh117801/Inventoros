@@ -14,6 +14,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use Throwable;
 
 /**
  * Controller for managing webhook configurations.
@@ -159,6 +160,11 @@ class WebhookController extends Controller
             abort(403);
         }
 
+        // A turned-off webhook's delivery fails without a request being sent.
+        if (! $webhook->is_active) {
+            return redirect()->route('webhooks.show', $webhook)->with('error', __('Turn the webhook on to send a test delivery.'));
+        }
+
         $testEvent = $webhook->events[0] ?? 'test';
 
         // Only the webhook being tested: the organization's other endpoints
@@ -184,12 +190,40 @@ class WebhookController extends Controller
             abort(403);
         }
 
-        $delivery->update([
-            'status' => 'pending',
-            'attempts' => 0,
-        ]);
+        // A turned-off webhook's delivery fails again without a request.
+        if (! $webhook->is_active) {
+            return redirect()->back()->with('error', __('Turn the webhook on to retry its deliveries.'));
+        }
 
-        WebhookDeliveryJob::dispatch($delivery);
+        // Only from failed, and in one statement: a second click (or a
+        // delivery still being tried) must not queue the same payload twice.
+        $attempts = $delivery->attempts;
+        $claimed = WebhookDelivery::whereKey($delivery->id)
+            ->where('status', WebhookDelivery::STATUS_FAILED)
+            ->update(['status' => WebhookDelivery::STATUS_PENDING, 'attempts' => 0]);
+
+        if ($claimed === 0) {
+            return redirect()->back()->with('error', __('Only a failed delivery can be retried.'));
+        }
+
+        try {
+            WebhookDeliveryJob::dispatch($delivery->refresh());
+        } catch (Throwable $e) {
+            // On the sync queue the job ran here and recorded its own outcome
+            // (the endpoint's answer): that is not a queue failure.
+            if (WebhookDelivery::whereKey($delivery->id)->value('status') !== WebhookDelivery::STATUS_PENDING) {
+                return redirect()->back()->with('error', __('The retry was sent, but the endpoint did not accept it. See the delivery for its answer.'));
+            }
+
+            // The queue refused the job: put the delivery back to failed so
+            // it can be retried again, instead of leaving it pending forever.
+            report($e);
+            WebhookDelivery::whereKey($delivery->id)
+                ->where('status', WebhookDelivery::STATUS_PENDING)
+                ->update(['status' => WebhookDelivery::STATUS_FAILED, 'attempts' => $attempts]);
+
+            return redirect()->back()->with('error', __('The retry could not be queued. Try again in a moment.'));
+        }
 
         return redirect()->back()->with('success', __('Delivery retry queued'));
     }

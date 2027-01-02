@@ -106,7 +106,7 @@ final class PurchaseOrderService
     public function update(PurchaseOrder $purchaseOrder, int $organizationId, array $data, ?User $actor = null): PurchaseOrder
     {
         if (! $purchaseOrder->canBeEdited()) {
-            throw new InvalidStateException('This purchase order cannot be edited', 'cannot_edit');
+            throw new InvalidStateException(__('This purchase order cannot be edited.'), 'cannot_edit');
         }
 
         // Before the transaction: finding the rate may ask the provider.
@@ -131,7 +131,7 @@ final class PurchaseOrderService
                 ->firstOrFail();
 
             if (! $purchaseOrder->canBeEdited()) {
-                throw new InvalidStateException('This purchase order cannot be edited', 'cannot_edit');
+                throw new InvalidStateException(__('This purchase order cannot be edited.'), 'cannot_edit');
             }
 
             // A cleared charge means none, not NULL (the columns are NOT NULL).
@@ -144,6 +144,12 @@ final class PurchaseOrderService
             $purchaseOrder->load('items');
 
             if (isset($data['items'])) {
+                // Each existing line once: a line named twice would be stored
+                // once but counted twice in the subtotal.
+                Validator::make(['items' => $data['items']], [
+                    'items.*.id' => ['nullable', 'distinct'],
+                ])->validate();
+
                 $existingItems = $purchaseOrder->items->keyBy('id');
                 // The PO-level tax as sent, else the one the PO already has
                 // (its tax less the line taxes, which are recomputed below).
@@ -268,7 +274,7 @@ final class PurchaseOrderService
     public function receiveLines(PurchaseOrder $purchaseOrder, User $actor, array $items): array
     {
         if ((int) $actor->organization_id !== (int) $purchaseOrder->organization_id) {
-            throw new AuthorizationException('You do not have access to this purchase order.');
+            throw new AuthorizationException(__('You do not have access to this purchase order.'));
         }
 
         // Direct PHP callers share the same destination shape checks as the
@@ -278,7 +284,7 @@ final class PurchaseOrderService
         ])->validate();
 
         if (! $purchaseOrder->canReceiveItems()) {
-            throw new InvalidStateException('This purchase order cannot receive items.', 'cannot_receive');
+            throw new InvalidStateException(__('This purchase order cannot receive items.'), 'cannot_receive');
         }
 
         return DB::transaction(function () use ($items, $purchaseOrder, $actor) {
@@ -291,7 +297,7 @@ final class PurchaseOrderService
             $po = PurchaseOrder::whereKey($purchaseOrder->getKey())->lockForUpdate()->firstOrFail();
 
             if (! $po->canReceiveItems()) {
-                throw new InvalidStateException('This purchase order cannot receive items.', 'cannot_receive');
+                throw new InvalidStateException(__('This purchase order cannot receive items.'), 'cannot_receive');
             }
 
             $lines = [];
@@ -326,7 +332,7 @@ final class PurchaseOrderService
                             // skipped line cannot be reported as received, or
                             // leave earlier lines silently partially booked.
                             throw ValidationException::withMessages([
-                                'items' => "The product or variant for {$item->product_name} is no longer available. Restore it before receiving this line.",
+                                'items' => __('The product or variant for :product is no longer available. Restore it before receiving this line.', ['product' => $item->product_name]),
                             ]);
                         }
                         $lines[] = [
@@ -422,7 +428,7 @@ final class PurchaseOrderService
 
         if (! Money::isZero($documentTax) && LineTax::anyRated($rows)) {
             throw ValidationException::withMessages([
-                'tax' => 'A purchase order tax cannot be combined with line tax rates. Remove the purchase order tax, or clear the rates on the lines.',
+                'tax' => __('A purchase order tax cannot be combined with line tax rates. Remove the purchase order tax, or clear the rates on the lines.'),
             ]);
         }
 
@@ -450,7 +456,7 @@ final class PurchaseOrderService
     {
         if (Money::compare((string) $total, '9999999999.99') > 0) {
             throw ValidationException::withMessages([
-                'items' => 'The purchase order total is larger than Inventoros can store (9,999,999,999.99). Split it into smaller orders.',
+                'items' => __('The purchase order total is larger than Inventoros can store (9,999,999,999.99). Split it into smaller orders.'),
             ]);
         }
     }

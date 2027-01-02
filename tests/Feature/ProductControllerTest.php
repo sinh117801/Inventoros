@@ -421,6 +421,96 @@ class ProductControllerTest extends TestCase
         $response->assertSessionHasErrors(['price', 'stock', 'min_stock']);
     }
 
+    public function test_product_creation_refuses_an_upload_that_is_not_an_image_as_a_field_error(): void
+    {
+        $response = $this->actingAs($this->admin)
+            ->from(route('products.create'))
+            ->post(route('products.store'), [
+                'sku' => 'IMG-BAD',
+                'name' => 'Bad image',
+                'price' => 10,
+                'currency' => 'USD',
+                'stock' => 0,
+                'min_stock' => 0,
+                'images' => [['preview' => 'data:image/png;base64,'.base64_encode('not an image'), 'name' => 'x.png']],
+            ]);
+
+        $response->assertRedirect(route('products.create'));
+        $response->assertSessionHasErrors(['images']);
+        $this->assertDatabaseMissing('products', ['sku' => 'IMG-BAD']);
+    }
+
+    public function test_image_refusals_are_in_the_users_language(): void
+    {
+        $post = fn (string $preview) => $this->withUnencryptedCookie('locale', 'de')
+            ->actingAs($this->admin)
+            ->from(route('products.create'))
+            ->post(route('products.store'), [
+                'sku' => 'IMG-DE',
+                'name' => 'Bad image',
+                'price' => 10,
+                'currency' => 'USD',
+                'stock' => 0,
+                'min_stock' => 0,
+                'images' => [['preview' => $preview, 'name' => 'x.png']],
+            ]);
+
+        $post('data:image/png;base64,'.base64_encode('not an image'))
+            ->assertSessionHasErrors(['images' => __('Invalid image data. File does not appear to be a valid image.', [], 'de')]);
+        $this->assertNotSame(
+            'Invalid image data. File does not appear to be a valid image.',
+            __('Invalid image data. File does not appear to be a valid image.', [], 'de'),
+        );
+
+        // A PNG header 4097 pixels wide is enough for the size check.
+        $ihdr = 'IHDR'.pack('NNCCCCC', 4097, 1, 8, 2, 0, 0, 0);
+        $png = "\x89PNG\r\n\x1a\n".pack('N', 13).$ihdr.pack('N', crc32($ihdr));
+        $post('data:image/png;base64,'.base64_encode($png))
+            ->assertSessionHasErrors(['images' => __('Image dimensions must not exceed :size x :size pixels.', ['size' => 4096], 'de')]);
+
+        $this->assertDatabaseMissing('products', ['sku' => 'IMG-DE']);
+    }
+
+    public function test_product_creation_refuses_amounts_the_columns_cannot_hold(): void
+    {
+        // price/purchase_price are decimal(10, 2) and stock fields are 32-bit
+        // integers: MySQL and PostgreSQL reject larger values with a database
+        // error, so the form must refuse them first.
+        $response = $this->actingAs($this->admin)
+            ->post(route('products.store'), [
+                'sku' => 'HUGE-1',
+                'name' => 'Huge',
+                'price' => 100000000,
+                'purchase_price' => 100000000,
+                'currency' => 'USD',
+                'stock' => 2147483648,
+                'min_stock' => 2147483648,
+                'max_stock' => 2147483648,
+                'reorder_point' => 2147483648,
+                'reorder_quantity' => 2147483648,
+            ]);
+
+        $response->assertSessionHasErrors(['price', 'purchase_price', 'stock', 'min_stock', 'max_stock', 'reorder_point', 'reorder_quantity']);
+        $this->assertDatabaseMissing('products', ['sku' => 'HUGE-1']);
+    }
+
+    public function test_product_update_refuses_amounts_the_columns_cannot_hold(): void
+    {
+        $product = $this->createProduct(['price' => 10]);
+
+        $this->actingAs($this->admin)
+            ->put(route('products.update', $product), [
+                'sku' => $product->sku,
+                'name' => $product->name,
+                'price' => 100000000,
+                'min_stock' => 2147483648,
+                'variants' => [['option_values' => ['Size' => 'S'], 'price' => 100000000, 'stock' => 2147483648]],
+            ])
+            ->assertSessionHasErrors(['price', 'min_stock', 'variants.0.price', 'variants.0.stock']);
+
+        $this->assertSame('10.00', $product->fresh()->price);
+    }
+
     public function test_product_creation_validates_category_exists(): void
     {
         $response = $this->actingAs($this->admin)

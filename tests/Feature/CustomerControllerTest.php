@@ -15,7 +15,9 @@ class CustomerControllerTest extends TestCase
     use RefreshDatabase;
 
     protected User $admin;
+
     protected User $viewOnlyUser;
+
     protected Organization $organization;
 
     protected function setUp(): void
@@ -197,6 +199,81 @@ class CustomerControllerTest extends TestCase
         $response = $this->get(route('customers.index'));
 
         $response->assertRedirect(route('login'));
+    }
+
+    public function test_customer_fields_are_bounded_by_what_their_columns_hold(): void
+    {
+        // credit_limit is decimal(12,2) and the address and notes columns are
+        // TEXT (64 KB on MySQL): larger values failed in the database instead
+        // of coming back as field errors.
+        $tooLarge = [
+            'credit_limit' => '10000000000',
+            'billing_address' => str_repeat('a', 70000),
+            'shipping_address' => str_repeat('s', 70000),
+            'notes' => str_repeat('n', 70000),
+        ];
+
+        $this->actingAs($this->admin)
+            ->post(route('customers.store'), ['name' => 'Oversized'] + $tooLarge)
+            ->assertSessionHasErrors(array_keys($tooLarge));
+        $this->assertDatabaseMissing('customers', ['name' => 'Oversized']);
+
+        $customer = $this->createCustomer(['credit_limit' => 500]);
+        $this->actingAs($this->admin)
+            ->put(route('customers.update', $customer), ['name' => $customer->name] + $tooLarge)
+            ->assertSessionHasErrors(array_keys($tooLarge));
+        $this->assertSame('500.00', $customer->fresh()->credit_limit);
+
+        $this->actingAs($this->admin)
+            ->put(route('customers.update', $customer), ['name' => $customer->name, 'credit_limit' => '9999999999.99'])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('9999999999.99', $customer->fresh()->credit_limit);
+    }
+
+    public function test_a_customer_currency_is_one_an_order_can_be_placed_in(): void
+    {
+        // The order form preselects the customer's currency. One it does not
+        // offer ("XYZ", or "eur" in lower case) left every order for the
+        // customer refused until someone changed the currency by hand.
+        $this->actingAs($this->admin)
+            ->post(route('customers.store'), ['name' => 'Odd Currency', 'currency' => 'XYZ'])
+            ->assertSessionHasErrors('currency');
+        $this->assertDatabaseMissing('customers', ['name' => 'Odd Currency']);
+
+        $this->actingAs($this->admin)
+            ->post(route('customers.store'), ['name' => 'Euro Buyer', 'currency' => 'eur'])
+            ->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('customers', ['name' => 'Euro Buyer', 'currency' => 'EUR']);
+
+        // A currency saved before this check stays accepted while it is unchanged.
+        $legacy = $this->createCustomer();
+        $legacy->forceFill(['currency' => 'XAU'])->save();
+        $this->actingAs($this->admin)
+            ->put(route('customers.update', $legacy), ['name' => 'Renamed', 'currency' => 'XAU'])
+            ->assertSessionHasNoErrors();
+        $this->actingAs($this->admin)
+            ->put(route('customers.update', $legacy), ['name' => 'Renamed', 'currency' => 'XYZ'])
+            ->assertSessionHasErrors('currency');
+        $this->assertSame('XAU', $legacy->fresh()->currency);
+    }
+
+    public function test_a_long_address_or_note_saved_elsewhere_can_be_resaved_unchanged(): void
+    {
+        // PostgreSQL and SQLite hold TEXT past 16,000 characters, so a longer
+        // value written by an import or another surface must not make the
+        // edit form unsavable while it is left as it is.
+        $long = str_repeat('x', 20000);
+        $customer = $this->createCustomer();
+        $customer->forceFill(['billing_address' => $long, 'shipping_address' => $long, 'notes' => $long])->save();
+
+        $this->actingAs($this->admin)
+            ->put(route('customers.update', $customer), ['name' => 'Renamed', 'billing_address' => $long, 'shipping_address' => $long, 'notes' => $long])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('Renamed', $customer->fresh()->name);
+
+        $this->actingAs($this->admin)
+            ->put(route('customers.update', $customer), ['name' => 'Renamed', 'notes' => $long.'y'])
+            ->assertSessionHasErrors('notes');
     }
 
     public function test_customer_creation_validates_required_fields(): void

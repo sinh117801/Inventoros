@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Auth\Organization;
+use App\Models\PermissionSet;
 use App\Models\Role;
 use App\Models\System\SystemSetting;
 use App\Models\User;
@@ -14,10 +15,15 @@ class RoleControllerTest extends TestCase
     use RefreshDatabase;
 
     protected User $admin;
+
     protected User $member;
+
     protected User $viewOnlyUser;
+
     protected Organization $organization;
+
     protected Role $adminRole;
+
     protected Role $memberRole;
 
     protected function setUp(): void
@@ -122,7 +128,7 @@ class RoleControllerTest extends TestCase
     {
         return Role::create(array_merge([
             'name' => 'Custom Role',
-            'slug' => 'custom-role-' . uniqid(),
+            'slug' => 'custom-role-'.uniqid(),
             'description' => 'A custom organization role',
             'permissions' => ['view_products', 'view_orders'],
             'organization_id' => $this->organization->id,
@@ -274,6 +280,28 @@ class RoleControllerTest extends TestCase
         ]);
     }
 
+    public function test_a_role_description_longer_than_the_column_holds_is_refused(): void
+    {
+        // A MySQL TEXT column holds 64 KB; a longer description failed the
+        // save with a database error instead of a validation message.
+        $this->actingAs($this->admin)->post(route('roles.store'), [
+            'name' => 'Long description',
+            'description' => str_repeat('a', 70000),
+        ])->assertSessionHasErrors('description');
+
+        $role = Role::create([
+            'name' => 'Existing', 'slug' => 'existing-long', 'organization_id' => $this->organization->id,
+            'permissions' => [], 'is_system' => false,
+        ]);
+        $this->actingAs($this->admin)->put(route('roles.update', $role), [
+            'name' => 'Existing',
+            'description' => str_repeat('a', 70000),
+        ])->assertSessionHasErrors('description');
+
+        $this->assertDatabaseMissing('roles', ['name' => 'Long description']);
+        $this->assertNull($role->fresh()->description);
+    }
+
     public function test_member_can_create_role(): void
     {
         $roleData = [
@@ -417,6 +445,23 @@ class RoleControllerTest extends TestCase
             ->has('role')
             ->has('permissions')
         );
+    }
+
+    public function test_the_edit_form_lists_an_inactive_set_the_role_still_has(): void
+    {
+        $role = $this->createCustomRole();
+        $active = PermissionSet::create(['organization_id' => $this->organization->id, 'name' => 'Sales', 'permissions' => ['view_orders'], 'is_active' => true]);
+        $inactive = PermissionSet::create(['organization_id' => $this->organization->id, 'name' => 'Old staffing', 'permissions' => ['view_products'], 'is_active' => false]);
+        PermissionSet::create(['organization_id' => $this->organization->id, 'name' => 'Unused and off', 'permissions' => ['view_products'], 'is_active' => false]);
+        $role->permissionSets()->attach($inactive->id);
+
+        $this->actingAs($this->admin)->get(route('roles.edit', $role))->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Admin/Roles/Edit')
+                ->where('selectedSetIds', [$inactive->id])
+                ->where('permissionSets', fn ($sets) => collect($sets)->map(fn ($set) => [$set['id'], $set['is_active'] ?? null])->sortBy(0)->values()->all()
+                    === collect([[$active->id, true], [$inactive->id, false]])->sortBy(0)->values()->all())
+            );
     }
 
     public function test_member_can_view_edit_role_form(): void
@@ -747,6 +792,44 @@ class RoleControllerTest extends TestCase
         $this->assertCount(1, $role->permissions);
         $this->assertContains('view_products', $role->permissions);
         $this->assertNotContains('create_products', $role->permissions);
+    }
+
+    public function test_a_partial_role_update_keeps_what_it_does_not_send(): void
+    {
+        $role = $this->createCustomRole(['permissions' => ['view_products', 'view_orders']]);
+        $set = PermissionSet::create([
+            'organization_id' => $this->organization->id, 'name' => 'Warehouse staff',
+            'permissions' => ['manage_stock'], 'is_active' => true,
+        ]);
+        $role->permissionSets()->attach($set->id);
+
+        // Only the name: the permissions, the sets and the description stay.
+        $this->actingAs($this->admin)
+            ->patch('/roles/'.$role->id, ['name' => 'Renamed Role'])
+            ->assertRedirect(route('roles.index'));
+
+        $role->refresh();
+        $this->assertSame('Renamed Role', $role->name);
+        $this->assertSame(['view_products', 'view_orders'], $role->permissions);
+        $this->assertSame('A custom organization role', $role->description);
+        $this->assertSame([$set->id], $role->permissionSets()->pluck('permission_sets.id')->all());
+    }
+
+    public function test_an_empty_permission_set_list_removes_the_sets(): void
+    {
+        $role = $this->createCustomRole();
+        $set = PermissionSet::create([
+            'organization_id' => $this->organization->id, 'name' => 'Warehouse staff',
+            'permissions' => ['manage_stock'], 'is_active' => true,
+        ]);
+        $role->permissionSets()->attach($set->id);
+
+        $this->actingAs($this->admin)
+            ->put(route('roles.update', $role), ['name' => $role->name, 'permissions' => [], 'permission_set_ids' => []])
+            ->assertRedirect(route('roles.index'));
+
+        $this->assertSame(0, $role->permissionSets()->count());
+        $this->assertSame([], $role->refresh()->permissions);
     }
 
     // ==================== MODEL TESTS ====================

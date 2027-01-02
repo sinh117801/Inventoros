@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\Concerns\HandlesApiResponses;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\Order\ApproveOrderRequest;
 use App\Http\Requests\Api\Order\RejectOrderRequest;
+use App\Http\Requests\Order\StoreOrderRequest;
 use App\Http\Requests\SendDocumentEmailRequest;
 use App\Http\Resources\OrderResource;
 use App\Support\ListSortColumns;
@@ -69,15 +70,14 @@ class OrderController extends Controller
             ->when($request->input('warehouse_id'), function ($query, $warehouseId) {
                 $query->where('warehouse_id', $warehouseId);
             })
-            // A string or number (JSON clients send numeric searches); an
-            // array (?search[]=a) is ignored rather than a 500.
-            ->when(is_string($request->input('search')) || is_int($request->input('search')) || is_float($request->input('search')) ? $request->input('search') : null, function ($query, $search) {
+            // An array (?search[]=a) is ignored rather than a 500.
+            ->when($this->filter($request, 'search'), function ($query, $search) {
                 $query->where(function ($q) use ($search) {
                     Search::apply($q, ['order_number', 'customer_name', 'customer_email', 'external_id', 'external_reference', 'metadata->channel_order_number', 'metadata->shopify->name'], $search);
                 });
             })
-            ->when($request->input('status'), function ($query, $status) {
-                $query->byStatus($status);
+            ->when($this->filterValues($request, 'status'), function ($query, $statuses) {
+                $query->whereIn('orders.status', $statuses);
             })
             ->when($request->input('source'), function ($query, $source) {
                 $query->bySource($source);
@@ -98,7 +98,7 @@ class OrderController extends Controller
         // Sorting (allowlist to prevent SQL injection)
         $allowedSortColumns = ListSortColumns::ORDERS;
         $sortBy = in_array($request->input('sort_by'), $allowedSortColumns) ? $request->input('sort_by') : 'created_at';
-        $sortDir = strtolower((string) $request->input('sort_dir')) === 'asc' ? 'asc' : 'desc';
+        $sortDir = strtolower((string) $this->filter($request, 'sort_dir')) === 'asc' ? 'asc' : 'desc';
         $query->orderBy($sortBy, $sortDir);
 
         $perPage = $this->perPage($request);
@@ -116,19 +116,26 @@ class OrderController extends Controller
     {
         $organizationId = $request->user()->organization_id;
 
+        if (is_string($request->input('currency'))) {
+            $request->merge(['currency' => strtoupper(trim($request->input('currency')))]);
+        }
+
         $validated = $request->validate([
             'source' => ['nullable', 'string', 'max:255'],
             'external_id' => ['nullable', 'string', 'max:255'],
             'customer_name' => ['required', 'string', 'max:255'],
             'customer_email' => ['nullable', 'email', 'max:255'],
-            'customer_address' => ['nullable', 'string'],
+            // TEXT columns: 16,000 characters fit on MySQL in any character
+            // set. The date is a timestamp column. Same bounds as the web form.
+            'customer_address' => ['nullable', 'string', 'max:16000'],
             'status' => ['nullable', 'string', 'in:pending,processing,shipped,delivered,cancelled'],
-            'currency' => ['nullable', 'string', 'max:3'],
-            'order_date' => ['nullable', 'date'],
-            'notes' => ['nullable', 'string'],
+            // A currency the web order form offers, in capitals.
+            'currency' => ['nullable', 'string', Rule::in(StoreOrderRequest::currencyCodes((int) $organizationId))],
+            'order_date' => ['nullable', 'date', 'after_or_equal:1970-01-02', 'before:2038-01-19'],
+            'notes' => ['nullable', 'string', 'max:16000'],
             'metadata' => ['nullable', 'array'],
             'items' => ['required', 'array', 'min:1', 'max:500'],
-            'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'id')->where('organization_id', $organizationId)],
+            'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'id')->where('organization_id', $organizationId)->whereNull('deleted_at')],
             'items.*.product_variant_id' => ['nullable', 'integer', Rule::exists('product_variants', 'id')->where('organization_id', $organizationId)],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:2147483647'],
             'items.*.unit_price' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:99999999.99'],
@@ -170,7 +177,7 @@ class OrderController extends Controller
         $order->load('items');
 
         return response()->json([
-            'message' => 'Order created successfully',
+            'message' => __('Order created successfully'),
             'data' => new OrderResource($order),
         ], 201);
     }
@@ -185,7 +192,7 @@ class OrderController extends Controller
     {
         if ($order->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Order not found',
+                'message' => __('Order not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -209,7 +216,7 @@ class OrderController extends Controller
     {
         if ($order->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Order not found',
+                'message' => __('Order not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -217,9 +224,9 @@ class OrderController extends Controller
         $validated = $request->validate([
             'customer_name' => ['sometimes', 'string', 'max:255'],
             'customer_email' => ['nullable', 'email', 'max:255'],
-            'customer_address' => ['nullable', 'string'],
+            'customer_address' => ['nullable', 'string', 'max:16000'],
             'status' => ['nullable', 'string', 'in:pending,processing,shipped,delivered,cancelled'],
-            'notes' => ['nullable', 'string'],
+            'notes' => ['nullable', 'string', 'max:16000'],
             'metadata' => ['nullable', 'array'],
             // Order-level discount; the totals are recomputed on the server.
             'discount_type' => ['sometimes', 'nullable', Rule::in(DiscountType::values())],
@@ -243,7 +250,7 @@ class OrderController extends Controller
         $order->load('items');
 
         return response()->json([
-            'message' => 'Order updated successfully',
+            'message' => __('Order updated successfully'),
             'data' => new OrderResource($order),
         ]);
     }
@@ -258,10 +265,14 @@ class OrderController extends Controller
     {
         if ($order->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Order not found',
+                'message' => __('Order not found'),
                 'error' => 'not_found',
             ], 404);
         }
+
+        // A cancelled or shipped order restocks nothing, so deleting it never
+        // reaches the restock's warehouse check: check the order's here.
+        app(WarehouseAccessService::class)->authorizeOrder($request->user(), $order->warehouse_id);
 
         try {
             return DB::transaction(function () use ($order) {
@@ -271,12 +282,13 @@ class OrderController extends Controller
                 // isn't restocked into phantom inventory.
                 $this->orderService->restockForDeletion($order);
 
-                // Delete order items, then the order itself.
-                $order->items()->delete();
+                // Soft-deleted with its lines kept, as on the web: deleting
+                // the lines would cascade to shipment lines and batch
+                // allocations and unlink the serials they sold.
                 $order->delete();
 
                 return response()->json([
-                    'message' => 'Order deleted successfully',
+                    'message' => __('Order deleted successfully'),
                 ]);
             });
         } catch (BusinessRuleException $e) {
@@ -300,7 +312,7 @@ class OrderController extends Controller
         }
 
         return response()->json([
-            'message' => 'Order approved successfully',
+            'message' => __('Order approved successfully'),
             'data' => new OrderResource($approved->load(['items', 'approver'])),
         ]);
     }
@@ -319,7 +331,7 @@ class OrderController extends Controller
         }
 
         return response()->json([
-            'message' => 'Order rejected',
+            'message' => __('Order rejected'),
             'data' => new OrderResource($rejected->load(['items', 'approver'])),
         ]);
     }
@@ -340,7 +352,7 @@ class OrderController extends Controller
         }
 
         return response()->json([
-            'message' => 'Order moved back to processing',
+            'message' => __('Order moved back to processing'),
             'data' => new OrderResource($order->load('items')),
         ]);
     }
@@ -379,7 +391,7 @@ class OrderController extends Controller
         }
 
         return response()->json([
-            'message' => 'Invoice emailed',
+            'message' => __('Invoice emailed'),
             'data' => $data,
         ]);
     }

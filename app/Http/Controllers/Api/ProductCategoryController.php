@@ -38,7 +38,7 @@ class ProductCategoryController extends Controller
 
         $query = ProductCategory::withCount('products')
             ->forOrganization($organizationId)
-            ->when($request->input('search'), function ($query, $search) {
+            ->when($this->filter($request, 'search'), function ($query, $search) {
                 Search::apply($query, ['name'], $search);
             })
             ->when($request->input('is_active') !== null, function ($query) use ($request) {
@@ -51,7 +51,7 @@ class ProductCategoryController extends Controller
         // Sorting (allowlist to prevent SQL injection)
         $allowedSortColumns = ['created_at', 'updated_at', 'name'];
         $sortBy = in_array($request->input('sort_by'), $allowedSortColumns) ? $request->input('sort_by') : 'name';
-        $sortDir = ($request->input('sort_dir') === 'desc') ? 'desc' : 'asc';
+        $sortDir = ($this->filter($request, 'sort_dir') === 'desc') ? 'desc' : 'asc';
         $query->orderBy($sortBy, $sortDir);
 
         $perPage = $this->perPage($request);
@@ -77,7 +77,7 @@ class ProductCategoryController extends Controller
         $category = ProductCategory::create($validated);
 
         return response()->json([
-            'message' => 'Category created successfully',
+            'message' => __('Category created successfully'),
             'data' => new ProductCategoryResource($category),
         ], 201);
     }
@@ -92,7 +92,7 @@ class ProductCategoryController extends Controller
     {
         if ($category->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Category not found',
+                'message' => __('Category not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -115,7 +115,7 @@ class ProductCategoryController extends Controller
     {
         if ($category->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Category not found',
+                'message' => __('Category not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -125,7 +125,7 @@ class ProductCategoryController extends Controller
         $category->update($validated);
 
         return response()->json([
-            'message' => 'Category updated successfully',
+            'message' => __('Category updated successfully'),
             'data' => new ProductCategoryResource($category),
         ]);
     }
@@ -140,7 +140,7 @@ class ProductCategoryController extends Controller
     {
         if ($category->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Category not found',
+                'message' => __('Category not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -148,7 +148,7 @@ class ProductCategoryController extends Controller
         // Check if category has products
         if ($category->products()->count() > 0) {
             return response()->json([
-                'message' => 'Cannot delete category with associated products',
+                'message' => __('Cannot delete category with associated products'),
                 'error' => 'has_products',
             ], 422);
         }
@@ -156,7 +156,7 @@ class ProductCategoryController extends Controller
         $category->delete();
 
         return response()->json([
-            'message' => 'Category deleted successfully',
+            'message' => __('Category deleted successfully'),
         ]);
     }
 }

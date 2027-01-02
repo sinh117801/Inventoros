@@ -183,6 +183,10 @@ final class OrganizationMembershipService
     /**
      * Change the base role of a member who joined from another organization.
      *
+     * Locks the organization first, then the membership. A caller inside its
+     * own transaction must not lock membership or user rows before calling
+     * this (call lockAdministrators() first instead), or it can deadlock.
+     *
      * @throws ValidationException for an unknown role, the home organization, a non-member, or the organization's last administrator
      *
      * @api
@@ -193,6 +197,7 @@ final class OrganizationMembershipService
         $this->assertNotHome($organization, $user);
 
         return DB::transaction(function () use ($organization, $user, $role, $actor) {
+            $this->lockAdministrators($organization);
             $membership = $this->lockedMembership($organization, $user);
             $previous = $membership->role;
 
@@ -330,6 +335,10 @@ final class OrganizationMembershipService
      * memberships are untouched; their next request in that organization
      * falls back to their home organization.
      *
+     * Locks the organization first, then the membership. A caller inside its
+     * own transaction must not lock membership or user rows before calling
+     * this (call lockAdministrators() first instead), or it can deadlock.
+     *
      * @throws ValidationException for the home organization, a non-member, or the organization's last administrator
      *
      * @api
@@ -340,6 +349,7 @@ final class OrganizationMembershipService
         $organizationId = (int) $organization->getKey();
 
         DB::transaction(function () use ($organization, $user, $actor, $organizationId): void {
+            $this->lockAdministrators($organization);
             $membership = $this->lockedMembership($organization, $user);
 
             if ($membership->role === 'admin') {
@@ -422,6 +432,63 @@ final class OrganizationMembershipService
             ->pluck('role', 'organization_id')
             ->mapWithKeys(fn ($role, $organizationId) => [(int) $organizationId => $role])
             ->all();
+    }
+
+    /**
+     * Lock the organizations whose administrators are about to change, in id
+     * order. Two changes that could each remove an administrator then run
+     * one after the other, and the second sees the first, so both cannot
+     * pass the last-administrator check. Call it inside the transaction that
+     * runs isLastAdministrator() and writes the change, before both.
+     */
+    public function lockAdministrators(Organization|int ...$organizations): void
+    {
+        if (DB::transactionLevel() === 0) {
+            throw new \LogicException('Lock administrators inside the transaction that changes them.');
+        }
+
+        $ids = array_values(array_unique(array_map(
+            fn (Organization|int $organization): int => $organization instanceof Organization ? (int) $organization->getKey() : $organization,
+            $organizations,
+        )));
+
+        if ($ids !== []) {
+            Organization::withTrashed()->whereKey($ids)->orderBy('id')->lockForUpdate()->get();
+        }
+    }
+
+    /**
+     * Lock $also and every organization $user administers. The set is read
+     * again once locked: an organization where they were made an
+     * administrator meanwhile is locked too, before anything is checked.
+     */
+    public function lockAdministeredBy(User $user, Organization|int ...$also): void
+    {
+        $locked = [];
+        $extra = array_map(fn (Organization|int $organization): int => $organization instanceof Organization ? (int) $organization->getKey() : $organization, $also);
+
+        while (($new = array_values(array_diff(array_unique([...$extra, ...$this->administeredOrganizationIds($user)]), $locked))) !== []) {
+            $this->lockAdministrators(...$new);
+            $locked = [...$locked, ...$new];
+        }
+    }
+
+    /**
+     * The organizations $user is an administrator of: their home
+     * organization when their home role is admin, and every organization
+     * where they were added as an administrator.
+     *
+     * @return list<int>
+     */
+    public function administeredOrganizationIds(User $user): array
+    {
+        $ids = array_keys(array_filter($this->allMemberships($user), fn ($role): bool => $role === 'admin'));
+
+        if ($user->homeRole() === 'admin' && $user->homeOrganizationId() !== null) {
+            $ids[] = (int) $user->homeOrganizationId();
+        }
+
+        return array_values(array_unique($ids));
     }
 
     /**

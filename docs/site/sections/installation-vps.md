@@ -355,15 +355,42 @@ Product, order and user exports are written to the file a row at a time, so
 the memory they need does not grow with the number of rows: a 50,000-line order
 export finishes within a 192 MB PHP memory limit.
 
-Imports, report exports and the activity log export still hold the whole
-spreadsheet in memory (`EXCEL_CACHE_DRIVER=memory`, the default). You can opt in
+Product and order imports of CSV and XLSX files are read a row at a time too,
+so memory does not limit their size: a 50,000-row order or product file stays
+within a 192 MB limit. Time does. Saving the rows is the slow part, and each
+attempt of a queued import stops after 600 seconds. As a rough guide, a product
+import saves 50 to 100 rows a second and an order import a little faster for
+orders with several lines each, less for one-line orders or on a slow or shared
+host. Keep a file to about 20,000 rows, or split it, if you want it done in one
+attempt.
+
+An import that is stopped keeps the rows it saved. A stopped product import is
+tried again up to three times in all, and each attempt carries on after the last
+500 rows saved, so a file that needs two or three attempts still finishes. A
+stopped order import is not tried again. In both cases, uploading the same file
+again finishes the job: products already imported are updated, not added twice,
+and orders already imported are skipped by their reference.
+
+The 600-second stop needs PHP's `pcntl` extension in the PHP that runs the
+worker (`php -m | grep pcntl`; the Docker image has it). Without it a long job
+is not stopped, and after the reservation above runs out another worker can
+start the same job again.
+
+An order import keeps the rows in a temporary file in
+`storage/framework/cache/laravel-excel` until it has seen every order. Allow
+room there for up to six times the size of the file (60 MB for a 10 MB upload
+that is mostly empty cells, less for a fuller one). If the disk fills up, the
+import stops before it creates any order. XLS files, user imports, report exports and the activity log export still hold the
+whole spreadsheet in memory (`EXCEL_CACHE_DRIVER=memory`, the default); a CSV
+that is not UTF-8 is also converted in memory. You can opt in
 to `EXCEL_CACHE_DRIVER=batch`, which moves cells above 60,000 to the store named
 by `EXCEL_CACHE_STORAGE` (default `excel`, files in
 `storage/framework/cache/excel`). That saves memory but writes one file per cell
 above the limit, so check free disk space and inodes first, and expect a large
 spreadsheet to be slow enough to hit the job's 10-minute timeout. Cell files are
 removed when the workbook is done; `exports:prune` also deletes any older than a
-day.
+day. It deletes the same way the half-written files that a killed export leaves
+in `storage/framework/cache/laravel-excel`.
 
 The scheduler also deletes failed queue jobs older than 30 days every night
 (`queue:prune-failed`; set `QUEUE_FAILED_PRUNE_HOURS` to keep them longer or

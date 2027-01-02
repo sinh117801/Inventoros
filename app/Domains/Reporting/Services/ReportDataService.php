@@ -10,6 +10,7 @@ use App\Domains\Organizations\Models\User;
 use App\Domains\Organizations\Services\TokenAbilities;
 use App\Domains\Organizations\Support\OrganizationCalendar;
 use App\Domains\Stock\Services\WarehouseAccessService;
+use App\Support\Search;
 use Carbon\CarbonImmutable;
 use DateTimeZone;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -166,9 +167,9 @@ class ReportDataService
 
         $rows = match ($dataSource) {
             'products' => $this->queryProducts($organizationId, $columns, $filters, $sort),
-            'orders' => $this->queryOrders($organizationId, $columns, $filters, $sort),
+            'orders' => $this->queryOrders($user, $organizationId, $columns, $filters, $sort),
             'stock_adjustments' => $this->queryStockAdjustments($user, $organizationId, $columns, $filters, $sort),
-            'customers' => $this->queryCustomers($organizationId, $columns, $filters, $sort),
+            'customers' => $this->queryCustomers($user, $organizationId, $columns, $filters, $sort),
             'suppliers' => $this->querySuppliers($organizationId, $columns, $filters, $sort),
             'purchase_orders' => $this->queryPurchaseOrders($organizationId, $columns, $filters, $sort),
             // Plugin-registered source: a plugin that added it via the
@@ -363,11 +364,15 @@ class ReportDataService
     /**
      * Query orders data source.
      */
-    private function queryOrders(int $organizationId, array $columns, ?array $filters, ?array $sort): Collection
+    private function queryOrders(User $user, int $organizationId, array $columns, ?array $filters, ?array $sort): Collection
     {
         $query = DB::table('orders')
             ->where('orders.organization_id', $organizationId)
             ->whereNull('orders.deleted_at');
+
+        // The orders the user may see on the orders list: those with no
+        // warehouse and those in one of their warehouses.
+        app(WarehouseAccessService::class)->scopeOrders($query, $user);
 
         $columnMap = [
             'order_number' => 'orders.order_number',
@@ -443,18 +448,21 @@ class ReportDataService
     /**
      * Query customers data source.
      */
-    private function queryCustomers(int $organizationId, array $columns, ?array $filters, ?array $sort): Collection
+    private function queryCustomers(User $user, int $organizationId, array $columns, ?array $filters, ?array $sort): Collection
     {
         $customers = DB::table('customers')->where('customers.organization_id', $organizationId);
 
         // The count is a column of its own, so it can be selected, filtered
         // and sorted on in any combination.
-        if ($this->usesField('orders_count', $columns, $filters, $sort)) {
+        // It counts only the orders the viewer may see, as the orders source.
+        if (self::countsOrders($columns, $filters, $sort)) {
             $customers->select('customers.*')->selectSub(
-                DB::table('orders')
-                    ->whereColumn('orders.customer_id', 'customers.id')
-                    ->whereNull('orders.deleted_at')
-                    ->selectRaw('COUNT(orders.id)'),
+                app(WarehouseAccessService::class)->scopeOrders(
+                    DB::table('orders')
+                        ->whereColumn('orders.customer_id', 'customers.id')
+                        ->whereNull('orders.deleted_at'),
+                    $user,
+                )->selectRaw('COUNT(orders.id)'),
                 'report_orders_count'
             );
         }
@@ -496,10 +504,14 @@ class ReportDataService
     {
         $suppliers = DB::table('suppliers')->where('suppliers.organization_id', $organizationId);
 
-        if ($this->usesField('products_count', $columns, $filters, $sort)) {
+        if (self::usesField('products_count', $columns, $filters, $sort)) {
             $suppliers->select('suppliers.*')->selectSub(
+                // Deleted products are no longer the supplier's, as on the
+                // supplier's own page.
                 DB::table('product_supplier')
+                    ->join('products', 'products.id', '=', 'product_supplier.product_id')
                     ->whereColumn('product_supplier.supplier_id', 'suppliers.id')
+                    ->whereNull('products.deleted_at')
                     ->selectRaw('COUNT(product_supplier.product_id)'),
                 'report_products_count'
             );
@@ -536,7 +548,16 @@ class ReportDataService
     /**
      * Whether a report selects, filters on or sorts by a field.
      */
-    private function usesField(string $field, array $columns, ?array $filters, ?array $sort): bool
+    /**
+     * Whether a customers report uses the order count, which depends on the
+     * viewer's warehouses.
+     */
+    public static function countsOrders(array $columns, ?array $filters, ?array $sort): bool
+    {
+        return self::usesField('orders_count', $columns, $filters, $sort);
+    }
+
+    private static function usesField(string $field, array $columns, ?array $filters, ?array $sort): bool
     {
         return in_array($field, $columns, true)
             || in_array($field, array_column($filters ?? [], 'field'), true)
@@ -677,13 +698,32 @@ class ReportDataService
         }
 
         match ($operator) {
-            'contains' => $query->where($dbColumn, 'like', '%'.$value.'%'),
-            'starts_with' => $query->where($dbColumn, 'like', $value.'%'),
-            'ends_with' => $query->where($dbColumn, 'like', '%'.$value),
+            'contains' => $this->whereLike($query, $dbColumn, '%'.Search::escape((string) $value).'%'),
+            'starts_with' => $this->whereLike($query, $dbColumn, Search::escape((string) $value).'%'),
+            'ends_with' => $this->whereLike($query, $dbColumn, '%'.Search::escape((string) $value)),
             'is_null' => $query->whereNull($dbColumn),
             'is_not_null' => $query->whereNotNull($dbColumn),
             default => null,
         };
+    }
+
+    /**
+     * A LIKE match in which `%` and `_` typed by the user are plain
+     * characters (the pattern is escaped with Search::escape()), ignoring
+     * case on every database, as LIKE already does on MySQL and SQLite.
+     *
+     * @param  Builder  $query
+     * @param  string|Expression  $dbColumn
+     */
+    private function whereLike($query, $dbColumn, string $pattern): void
+    {
+        $pgsql = $query->getConnection()->getDriverName() === 'pgsql';
+        $column = $query->getGrammar()->wrap($dbColumn);
+
+        $query->whereRaw(
+            ($pgsql ? '('.$column.')::text ilike' : $column.' like').' ? escape \''.Search::ESCAPE.'\'',
+            [$pattern],
+        );
     }
 
     /**

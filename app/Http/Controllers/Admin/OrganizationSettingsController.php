@@ -87,7 +87,7 @@ class OrganizationSettingsController extends Controller
 
         return redirect()->back()->with(
             'success',
-            $organization->portal_enabled ? 'Customer portal turned on.' : 'Customer portal turned off.'
+            $organization->portal_enabled ? __('Customer portal turned on.') : __('Customer portal turned off.')
         );
     }
 
@@ -193,7 +193,7 @@ class OrganizationSettingsController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'nullable|email|max:255',
             'phone' => 'nullable|string|max:50',
-            'address' => 'nullable|string',
+            'address' => 'nullable|string|max:1000',
             'city' => 'nullable|string|max:255',
             'state' => 'nullable|string|max:255',
             'zip' => 'nullable|string|max:20',

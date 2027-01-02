@@ -57,7 +57,10 @@ final class LoginRequest extends FormRequest
     {
         $this->countAttemptWithinLimits();
 
-        if (! Auth::attempt($this->only('email', 'password'), $this->boolean('remember'))) {
+        // The address as stored, so the sign-in ignores the capitals typed.
+        $email = User::findForSignIn($this->string('email')->value())?->email ?? $this->string('email')->value();
+
+        if (! Auth::attempt(['email' => $email, 'password' => $this->input('password')], $this->boolean('remember'))) {
             throw ValidationException::withMessages([
                 'email' => trans('auth.failed'),
             ]);
@@ -113,10 +116,12 @@ final class LoginRequest extends FormRequest
     }
 
     /**
-     * Get the rate limiting throttle key for the request.
+     * Get the rate limiting throttle key for the request. The address is
+     * hashed so the key fits the database cache's varchar(255) key column
+     * however long the submitted address is.
      */
     public function throttleKey(): string
     {
-        return Str::transliterate(Str::lower($this->string('email')).'|'.$this->ip());
+        return 'login|'.sha1(Str::transliterate(Str::lower($this->string('email')))).'|'.$this->ip();
     }
 }

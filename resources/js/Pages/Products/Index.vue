@@ -21,6 +21,8 @@ const BarcodeScannerModal = defineAsyncComponent(() => import('@/Components/Barc
 import { useI18n } from 'vue-i18n';
 import { formatMoney } from '@/lib/money';
 import { isAtOrBelowMinimum } from '@/lib/productStock';
+import { runExclusive } from '@/lib/exclusive';
+import { fieldErrors } from '@/lib/fieldErrors';
 import { usePermissions } from '@/composables/usePermissions';
 
 const { hasPermission, canVisit } = usePermissions();
@@ -173,29 +175,35 @@ const isLowStock = (product) => isAtOrBelowMinimum(onHand(product), product.min_
 
 const bulkDelete = () => {
     if (!confirm(t('products.index.confirmBulkDelete', { count: selectedProducts.value.length }, selectedProducts.value.length))) return;
-    bulkProcessing.value = true;
-    router.post(route('products.bulk.delete'), { ids: selectedProducts.value }, {
-        onSuccess: () => { selectedProducts.value = []; bulkProcessing.value = false; },
-        onError: () => { bulkProcessing.value = false; },
-    });
+    runExclusive(bulkProcessing, (done) => router.post(route('products.bulk.delete'), { ids: selectedProducts.value }, {
+        onSuccess: () => { selectedProducts.value = []; },
+        onFinish: done,
+    }));
 };
 
 const bulkUpdateCategory = () => {
     if (!bulkCategoryId.value) return;
-    bulkProcessing.value = true;
-    router.post(route('products.bulk.update-category'), { ids: selectedProducts.value, category_id: bulkCategoryId.value }, {
-        onSuccess: () => { selectedProducts.value = []; showBulkCategoryModal.value = false; bulkCategoryId.value = ''; bulkProcessing.value = false; },
-        onError: () => { bulkProcessing.value = false; },
-    });
+    runExclusive(bulkProcessing, (done) => router.post(route('products.bulk.update-category'), { ids: selectedProducts.value, category_id: bulkCategoryId.value }, {
+        onSuccess: () => { selectedProducts.value = []; showBulkCategoryModal.value = false; bulkCategoryId.value = ''; },
+        onFinish: done,
+    }));
+};
+
+// What the server said when it refused the last price change.
+const bulkPriceErrors = ref({});
+
+const openBulkPriceModal = () => {
+    bulkPriceErrors.value = {};
+    showBulkPriceModal.value = true;
 };
 
 const bulkUpdatePrice = () => {
     if (!bulkPriceValue.value) return;
-    bulkProcessing.value = true;
-    router.post(route('products.bulk.update-price'), { ids: selectedProducts.value, type: bulkPriceType.value, value: parseFloat(bulkPriceValue.value) }, {
-        onSuccess: () => { selectedProducts.value = []; showBulkPriceModal.value = false; bulkPriceValue.value = 0; bulkProcessing.value = false; },
-        onError: () => { bulkProcessing.value = false; },
-    });
+    runExclusive(bulkProcessing, (done) => router.post(route('products.bulk.update-price'), { ids: selectedProducts.value, type: bulkPriceType.value, value: parseFloat(bulkPriceValue.value) }, {
+        onSuccess: () => { selectedProducts.value = []; showBulkPriceModal.value = false; bulkPriceValue.value = 0; bulkPriceErrors.value = {}; },
+        onError: (errors) => { bulkPriceErrors.value = errors; },
+        onFinish: done,
+    }));
 };
 
 const bulkExport = () => {
@@ -220,9 +228,8 @@ const bulkExport = () => {
     document.body.removeChild(form);
 };
 
-const duplicateProduct = (product) => {
-    router.post(route('products.duplicate', product.id));
-};
+const duplicating = ref(false);
+const duplicateProduct = (product) => runExclusive(duplicating, (done) => router.post(route('products.duplicate', product.id), {}, { onFinish: done }));
 
 const selectClass =
     'h-9 w-full rounded-md border border-border-subtle bg-surface-canvas px-3 text-sm text-text-primary ds-focus-ring';
@@ -305,7 +312,7 @@ const thClass =
                 <Button variant="default" size="sm" @click="printSelectedBarcodes"><Barcode :size="14" />{{ t('products.printBarcodes') }}</Button>
                 <Button variant="secondary" size="sm" @click="printSelectedQrLabels"><QrCode :size="14" />{{ t('products.printQrLabels') }}</Button>
                 <Button variant="secondary" size="sm" :disabled="bulkProcessing" @click="showBulkCategoryModal = true">{{ t('products.bulk.changeCategory') }}</Button>
-                <Button variant="secondary" size="sm" :disabled="bulkProcessing" @click="showBulkPriceModal = true">{{ t('products.bulk.adjustPrice') }}</Button>
+                <Button variant="secondary" size="sm" :disabled="bulkProcessing" @click="openBulkPriceModal">{{ t('products.bulk.adjustPrice') }}</Button>
                 <Button variant="secondary" size="sm" :disabled="bulkProcessing" @click="bulkExport">{{ t('common.export') }}</Button>
                 <Button variant="danger" size="sm" :disabled="bulkProcessing" @click="bulkDelete"><Trash2 :size="14" />{{ t('common.delete') }}</Button>
             </div>
@@ -366,7 +373,7 @@ const thClass =
                             <div class="record-row-actions flex items-center justify-end gap-1">
                                 <Link :href="route('products.show', product.id)" class="rounded-md p-1.5 text-text-tertiary transition-colors hover:bg-surface-sunken hover:text-brand" :title="t('common.view')"><Eye :size="16" /></Link>
                                 <button v-if="product.barcode || product.sku" @click="printBarcode(product.id)" class="rounded-md p-1.5 text-text-tertiary transition-colors hover:bg-surface-sunken hover:text-text-primary" :title="t('products.printBarcode')"><Barcode :size="16" /></button>
-                                <button @click="duplicateProduct(product)" class="rounded-md p-1.5 text-text-tertiary transition-colors hover:bg-surface-sunken hover:text-status-warning" :title="t('products.duplicate')"><Copy :size="16" /></button>
+                                <button v-if="hasPermission('create_products')" @click="duplicateProduct(product)" :disabled="duplicating" class="rounded-md p-1.5 text-text-tertiary transition-colors hover:bg-surface-sunken hover:text-status-warning" :title="t('products.duplicate')"><Copy :size="16" /></button>
                                 <Link v-if="canVisit('products.edit')" :href="route('products.edit', product.id)" class="rounded-md p-1.5 text-text-tertiary transition-colors hover:bg-surface-sunken hover:text-status-success" :title="t('common.edit')"><Pencil :size="16" /></Link>
                                 <button v-if="hasPermission('delete_products')" @click="deleteProduct(product)" class="rounded-md p-1.5 text-text-tertiary transition-colors hover:bg-surface-sunken hover:text-status-danger" :title="t('common.delete')"><Trash2 :size="16" /></button>
                             </div>
@@ -462,6 +469,9 @@ const thClass =
                             <input :id="fieldIdPrefix + '-2'" v-model.number="bulkPriceValue" type="number" step="0.01"
                                 class="h-9 w-full rounded-md border border-border-subtle bg-surface-canvas px-3 text-sm text-text-primary placeholder:text-text-tertiary ds-focus-ring"
                                 :placeholder="bulkPriceType === 'percentage' ? t('products.bulk.percentagePlaceholder') : t('products.bulk.fixedPlaceholder')" />
+                        </div>
+                        <div v-if="Object.keys(bulkPriceErrors).length" role="alert" class="space-y-1 text-xs text-status-danger">
+                            <p v-for="message in [...fieldErrors(bulkPriceErrors, 'value'), ...fieldErrors(bulkPriceErrors, 'type'), ...fieldErrors(bulkPriceErrors, 'ids')]" :key="message">{{ message }}</p>
                         </div>
                     </div>
                     <div class="mt-6 flex justify-end gap-2">

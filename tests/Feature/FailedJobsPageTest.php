@@ -13,6 +13,7 @@ use App\Models\Auth\Organization;
 use App\Models\Role;
 use App\Models\System\SystemSetting;
 use App\Models\User;
+use App\Support\FailedJobs;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Events\CallQueuedListener;
@@ -20,6 +21,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Mail\SendQueuedMailable;
 use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Queue\Events\JobRetryRequested;
+use Illuminate\Queue\Failed\DatabaseUuidFailedJobProvider;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -327,6 +329,96 @@ class FailedJobsPageTest extends TestCase
         $this->assertSame([$gone], DB::table('failed_jobs')->pluck('uuid')->all());
     }
 
+    public function test_the_count_of_jobs_left_stops_at_a_limit(): void
+    {
+        $uuid = $this->failJob();
+        $payload = (string) DB::table('failed_jobs')->where('uuid', $uuid)->value('payload');
+        $total = FailedJobsController::RETRY_BATCH + FailedJobs::COUNT_LIMIT + 5;
+        // A backlog this size must not be read row by row after the batch.
+        foreach (array_chunk(range(2, $total), 200) as $chunk) {
+            DB::table('failed_jobs')->insert(array_map(fn (int $i): array => [
+                'uuid' => (string) Str::uuid(),
+                'connection' => 'database',
+                'queue' => 'default',
+                'payload' => $payload,
+                'exception' => 'RuntimeException: x',
+                'failed_at' => now(),
+            ], $chunk));
+        }
+
+        $this->assertSame(['count' => 2, 'complete' => true], app(FailedJobs::class)->retryableCount(2));
+
+        $limit = FailedJobs::COUNT_LIMIT;
+        $this->actingAs($this->admin)->post(route('settings.failed-jobs.retry-all'))
+            ->assertSessionHas('success', 'Jobs put back on the queue: '.FailedJobsController::RETRY_BATCH.". Retryable jobs left: {$limit}+. Click Retry all again.");
+    }
+
+    public function test_the_count_of_jobs_left_stops_reading_a_backlog_that_cannot_be_retried(): void
+    {
+        for ($i = 0; $i <= FailedJobsController::RETRY_BATCH; $i++) {
+            $this->failJob();
+        }
+        $payload = json_decode((string) DB::table('failed_jobs')->value('payload'), true);
+        $payload['data']['commandName'] = 'App\\Jobs\\RemovedLongAgoJob';
+        // Thousands of jobs whose class is gone, then two that could be retried.
+        foreach (array_chunk(range(1, FailedJobs::SCAN_LIMIT), 250) as $chunk) {
+            DB::table('failed_jobs')->insert(array_map(fn (): array => [
+                'uuid' => (string) Str::uuid(),
+                'connection' => 'database',
+                'queue' => 'default',
+                'payload' => json_encode($payload),
+                'exception' => 'RuntimeException: x',
+                'failed_at' => now(),
+            ], $chunk));
+        }
+        $this->failJob();
+        $this->failJob();
+
+        // The batch is full, one retryable job is read, then reading stops.
+        $this->actingAs($this->admin)->post(route('settings.failed-jobs.retry-all'))
+            ->assertSessionHas('success', 'Jobs put back on the queue: '.FailedJobsController::RETRY_BATCH.'. Retryable jobs left: 1+. Click Retry all again.');
+        $this->assertSame(['count' => 1, 'complete' => false], app(FailedJobs::class)->retryableCount(10, 3));
+    }
+
+    public function test_a_large_backlog_that_cannot_be_retried_is_not_reported_as_work_left(): void
+    {
+        $this->insertUnretryable(FailedJobs::SCAN_LIMIT + 1);
+
+        // Nothing can be retried, so a second click must not be asked for.
+        foreach ([1, 2] as $click) {
+            $this->actingAs($this->admin)->post(route('settings.failed-jobs.retry-all'))
+                ->assertSessionHas('success', 'Jobs put back on the queue: 0.');
+        }
+    }
+
+    public function test_a_full_batch_with_only_unretryable_jobs_after_it_reports_none_left(): void
+    {
+        for ($i = 0; $i < FailedJobsController::RETRY_BATCH; $i++) {
+            $this->failJob();
+        }
+        $this->insertUnretryable(FailedJobs::SCAN_LIMIT + 1);
+
+        $this->actingAs($this->admin)->post(route('settings.failed-jobs.retry-all'))
+            ->assertSessionHas('success', 'Jobs put back on the queue: '.FailedJobsController::RETRY_BATCH.'.');
+    }
+
+    private function insertUnretryable(int $rows): void
+    {
+        $payload = json_decode((string) DB::table('failed_jobs')->value('payload') ?: '{}', true) ?: [];
+        $payload['displayName'] = 'App\\Jobs\\RemovedLongAgoJob';
+        $payload['data']['commandName'] = 'App\\Jobs\\RemovedLongAgoJob';
+        foreach (array_chunk(range(1, $rows), 250) as $chunk) {
+            DB::table('failed_jobs')->insert(array_map(fn (): array => [
+                'uuid' => (string) Str::uuid(),
+                'connection' => 'database',
+                'queue' => 'default',
+                'payload' => json_encode($payload),
+                'exception' => 'RuntimeException: x',
+                'failed_at' => now(),
+            ], $chunk));
+        }
+    }
+
     public function test_retry_all_stops_when_its_time_is_up(): void
     {
         $this->failJob();
@@ -362,10 +454,32 @@ class FailedJobsPageTest extends TestCase
         $second = $this->failJob();
         Event::listen(JobRetryRequested::class, fn () => DB::table('failed_jobs')->where('uuid', $second)->delete());
 
-        $this->actingAs($this->admin)->post(route('settings.failed-jobs.retry-all'))->assertSessionHas('error');
+        // Not a failure either: nothing was logged that the admin could look up.
+        $this->actingAs($this->admin)->post(route('settings.failed-jobs.retry-all'))
+            ->assertSessionHas('success', 'Jobs put back on the queue: 1.');
 
         $this->assertLogged(SecurityEvent::FAILED_JOB_RETRIED, FailedJobsFixtureJob::class, $first);
         $this->assertSame(1, ActivityLog::where('action', SecurityEvent::FAILED_JOB_RETRIED->value)->count());
+    }
+
+    public function test_a_job_removed_while_it_is_retried_is_reported_gone(): void
+    {
+        $uuid = $this->failJob();
+        // The nightly prune, say, between the page's lookup and the retry:
+        // queue:retry no longer finds it.
+        $this->app->instance('queue.failer', new class(app('db'), config('database.default'), 'failed_jobs') extends DatabaseUuidFailedJobProvider
+        {
+            public function find($id)
+            {
+                return null;
+            }
+        });
+
+        $this->actingAs($this->admin)->post(route('settings.failed-jobs.retry', $uuid))
+            ->assertRedirect()->assertSessionHas('error', 'That failed job is no longer in the list.');
+
+        $this->assertDatabaseCount('jobs', 0);
+        $this->assertSame(0, ActivityLog::where('action', SecurityEvent::FAILED_JOB_RETRIED->value)->count());
     }
 
     public function test_names_and_links_are_cleaned(): void
@@ -484,6 +598,30 @@ class FailedJobsPageTest extends TestCase
 
         $this->assertDatabaseMissing('failed_jobs', ['uuid' => $uuid]);
         $this->assertDatabaseCount('jobs', 1);
+    }
+
+    public function test_an_id_too_large_for_the_id_column_is_reported_gone_without_a_query(): void
+    {
+        $uuid = $this->failJob();
+        config(['queue.failed.driver' => 'database']);
+        app()->forgetInstance('queue.failer');
+        // PostgreSQL rejects a value past bigint (SQLSTATE 22003) instead of
+        // matching nothing, so it must never reach the query.
+        $tooLarge = str_repeat('9', 20);
+        $queries = [];
+        DB::listen(function ($query) use (&$queries): void {
+            if (str_contains($query->sql, 'failed_jobs')) {
+                $queries[] = $query->bindings;
+            }
+        });
+
+        foreach (['post' => 'settings.failed-jobs.retry', 'delete' => 'settings.failed-jobs.destroy'] as $method => $name) {
+            $this->actingAs($this->admin)->{$method}(route($name, $tooLarge))
+                ->assertRedirect()->assertSessionHas('error', 'That failed job is no longer in the list.');
+        }
+
+        $this->assertNotContains([$tooLarge], $queries);
+        $this->assertUntouched($uuid);
     }
 
     public function test_other_failed_drivers_only_get_a_note(): void

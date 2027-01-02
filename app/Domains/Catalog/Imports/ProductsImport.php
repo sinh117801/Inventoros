@@ -20,9 +20,12 @@ use App\Domains\Stock\Models\StockAdjustment;
 use App\Domains\Stock\Services\ProductLocationStockService;
 use App\Domains\Stock\Services\TrackedStockReconciliationService;
 use App\Domains\Stock\Services\WarehouseAccessService;
+use App\Support\ImportProgress;
+use App\Support\SpreadsheetRowReader;
 use App\Support\SpreadsheetSafety;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +40,10 @@ use Maatwebsite\Excel\Concerns\WithCustomValueBinder;
 use Maatwebsite\Excel\Concerns\WithEvents;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
 use Maatwebsite\Excel\Events\BeforeImport;
+use Maatwebsite\Excel\Exceptions\NoTypeDetectedException;
+use Maatwebsite\Excel\Facades\Excel;
+use Maatwebsite\Excel\Transactions\TransactionHandler;
+use PhpOffice\PhpSpreadsheet\Exception as SpreadsheetException;
 
 /**
  * Import class for processing product data from Excel files.
@@ -82,6 +89,13 @@ final class ProductsImport extends ProductSpreadsheetValueBinder implements Skip
      * @var array
      */
     protected $warnings = [];
+
+    /**
+     * Where each row's first warning entry is in $warnings.
+     *
+     * @var array<int, int>
+     */
+    private array $warningIndex = [];
 
     /**
      * SKUs already processed in this import, to detect intra-file duplicates.
@@ -288,10 +302,7 @@ final class ProductsImport extends ProductSpreadsheetValueBinder implements Skip
                 }
 
                 if (isset($this->seenSkus[$sku])) {
-                    $this->warnings[] = [
-                        'row' => $rowNumber,
-                        'warnings' => ["Duplicate SKU '{$sku}' in this file; row skipped (first occurrence kept)."],
-                    ];
+                    $this->addWarningEntry($rowNumber, ["Duplicate SKU '{$sku}' in this file; row skipped (first occurrence kept)."]);
 
                     continue;
                 }
@@ -796,24 +807,153 @@ final class ProductsImport extends ProductSpreadsheetValueBinder implements Skip
      */
     protected function warn(int $rowNumber, string $message): void
     {
-        foreach ($this->warnings as $index => $warning) {
-            if ($warning['row'] === $rowNumber) {
-                $this->warnings[$index]['warnings'][] = $message;
+        if (isset($this->warningIndex[$rowNumber])) {
+            $this->warnings[$this->warningIndex[$rowNumber]]['warnings'][] = $message;
 
-                return;
-            }
+            return;
         }
 
-        $this->warnings[] = ['row' => $rowNumber, 'warnings' => [$message]];
+        $this->addWarningEntry($rowNumber, [$message]);
     }
 
     /**
-     * Read the file in chunks so large uploads don't materialise the whole
-     * sheet in memory and OOM the import worker.
+     * Add a warning entry of its own. warn() adds to the row's first entry.
+     *
+     * @param  array<int, string>  $messages
+     */
+    private function addWarningEntry(int $rowNumber, array $messages): void
+    {
+        $this->warnings[] = ['row' => $rowNumber, 'warnings' => $messages];
+        $this->warningIndex[$rowNumber] ??= array_key_last($this->warnings);
+    }
+
+    /**
+     * Rows per chunk: Excel::import() reads the file this many rows at a
+     * time, and importFile() saves this many rows per transaction.
      */
     public function chunkSize(): int
     {
         return 500;
+    }
+
+    /**
+     * Read a file and import it, as Excel::import() does, but streaming a
+     * CSV or XLSX a row at a time (SpreadsheetRowReader) rather than loading
+     * the whole sheet for every chunk. Every sheet is imported, with the
+     * same row numbering, and each chunk of rows is saved in one transaction
+     * (each row in a savepoint of its own), as before. Other formats (XLS)
+     * still go through Excel::import().
+     *
+     * Resumable (a stored upload on a disk): after each saved chunk, how far
+     * the import got is written next to the file (progressPath()). If the
+     * import is stopped, for example by the queue's timeout, the next
+     * attempt reads that, skips the rows already saved and carries on with
+     * the same counts, errors, warnings and duplicate SKUs. The caller
+     * removes the record with the upload.
+     */
+    public function importFile(string|UploadedFile $file, ?string $disk = null, ?string $readerType = null, bool $resumable = false): self
+    {
+        $progress = $resumable && is_string($file) && $disk !== null ? new ImportProgress($disk, $file) : null;
+        if ($progress !== null && ($saved = $progress->load()) !== null) {
+            $this->restore($saved);
+        }
+
+        $streamed = SpreadsheetRowReader::withLocalFile($file, $disk, function (string $path) use ($readerType, $progress): bool {
+            try {
+                $type = $readerType ?? SpreadsheetRowReader::identify($path);
+            } catch (SpreadsheetException $e) {
+                throw new NoTypeDetectedException('', 0, $e);
+            }
+
+            if (! SpreadsheetRowReader::streams($type)) {
+                return false;
+            }
+
+            // Rows are saved as they are read, so a file damaged partway
+            // would leave the rows before the damage saved. It is read
+            // through once first (quickly: nothing is kept).
+            SpreadsheetRowReader::check($path, $type, allSheets: true);
+
+            // Every row read counts towards rowOffset, so it is also the
+            // number of rows an earlier attempt finished.
+            $done = $this->rowOffset;
+            $chunk = [];
+            foreach ((new SpreadsheetRowReader($this))->rows($path, $type, allSheets: true) as [, , $cells]) {
+                if ($done > 0) {
+                    $done--;
+
+                    continue;
+                }
+                $chunk[] = new Collection($cells);
+
+                if (count($chunk) === $this->chunkSize()) {
+                    $this->importChunk($chunk);
+                    $chunk = [];
+                    $progress?->save($this->progressState());
+                }
+            }
+            if ($chunk !== []) {
+                $this->importChunk($chunk);
+                $progress?->save($this->progressState());
+            }
+
+            return true;
+        });
+
+        if (! $streamed) {
+            Excel::import($this, $file, $disk, $readerType);
+        }
+
+        return $this;
+    }
+
+    /**
+     * Where a resumable import of the stored file records how far it got.
+     */
+    public static function progressPath(string $path): string
+    {
+        return ImportProgress::pathFor($path);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function progressState(): array
+    {
+        return [
+            'rows' => $this->rowOffset,
+            'imported' => $this->imported,
+            'updated' => $this->updated,
+            'errors' => $this->errors,
+            'warnings' => $this->warnings,
+            'warning_index' => $this->warningIndex,
+            'seen_skus' => $this->seenSkus,
+            'unknown_currencies_reported' => $this->unknownCurrenciesReported,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $state
+     */
+    private function restore(array $state): void
+    {
+        $this->rowOffset = (int) $state['rows'];
+        $this->imported = (int) $state['imported'];
+        $this->updated = (int) $state['updated'];
+        $this->errors = (array) $state['errors'];
+        $this->warnings = (array) $state['warnings'];
+        $this->warningIndex = (array) $state['warning_index'];
+        $this->seenSkus = (array) $state['seen_skus'];
+        $this->unknownCurrenciesReported = (bool) $state['unknown_currencies_reported'];
+    }
+
+    /**
+     * @param  array<int, Collection<int|string, mixed>>  $rows
+     */
+    private function importChunk(array $rows): void
+    {
+        // Laravel Excel's transaction handler, as each chunk of Excel::import().
+        app(TransactionHandler::class)(fn () => $this->collection(new Collection($rows)));
     }
 
     /**

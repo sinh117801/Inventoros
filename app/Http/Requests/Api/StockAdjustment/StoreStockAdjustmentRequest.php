@@ -25,7 +25,7 @@ final class StoreStockAdjustmentRequest extends FormRequest
         $organizationId = $this->user()->organization_id;
 
         return [
-            'product_id' => ['required', 'integer', Rule::exists('products', 'id')->where('organization_id', $organizationId)],
+            'product_id' => ['required', 'integer', Rule::exists('products', 'id')->where('organization_id', $organizationId)->whereNull('deleted_at')],
             // Optional: adjust one variant's stock (the variant ledger) rather
             // than the product total. Must belong to product_id.
             'product_variant_id' => [
@@ -35,10 +35,12 @@ final class StoreStockAdjustmentRequest extends FormRequest
                     ->where('organization_id', $organizationId)
                     ->whereNull('deleted_at'),
             ],
-            'quantity' => ['required', 'integer'],
+            // A signed change, never zero (as on the web form, GraphQL and
+            // MCP), within the 32-bit stock columns.
+            'quantity' => ['required', 'integer', 'not_in:0', 'between:-2147483648,2147483647'],
             'type' => ['required', 'string', 'in:manual,count,damage,return,transfer'],
             'reason' => ['nullable', 'string', 'max:255'],
-            'notes' => ['nullable', 'string'],
+            'notes' => ['nullable', 'string', 'max:5000'],
             // Optional: apply the adjustment to a specific location bin so the
             // per-location breakdown stays in step with the total. Omitted =
             // adjust the total only (leaves the breakdown untouched).

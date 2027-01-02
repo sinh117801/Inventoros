@@ -41,7 +41,7 @@ class WarehouseController extends Controller
         $query = Warehouse::forOrganization($organizationId)
             ->withCount(['locations', 'users'])
             ->tap(fn ($q) => app(WarehouseAccessService::class)->scopeWarehouses($q, $request->user()))
-            ->when($request->input('search'), function ($query, $search) {
+            ->when($this->filter($request, 'search'), function ($query, $search) {
                 $query->where(function ($q) use ($search) {
                     Search::apply($q, ['name', 'code', 'city'], $search);
                 });
@@ -53,7 +53,7 @@ class WarehouseController extends Controller
         // Sorting (allowlist to prevent SQL injection)
         $allowedSortColumns = ['created_at', 'updated_at', 'name', 'code', 'city', 'is_active', 'priority'];
         $sortBy = in_array($request->input('sort_by'), $allowedSortColumns) ? $request->input('sort_by') : 'created_at';
-        $sortDir = ($request->input('sort_dir') === 'asc') ? 'asc' : 'desc';
+        $sortDir = ($this->filter($request, 'sort_dir') === 'asc') ? 'asc' : 'desc';
         $query->orderBy($sortBy, $sortDir);
 
         $perPage = $this->perPage($request);
@@ -73,7 +73,7 @@ class WarehouseController extends Controller
         $warehouse->loadCount(['locations', 'users']);
 
         return response()->json([
-            'message' => 'Warehouse created successfully',
+            'message' => __('Warehouse created successfully'),
             'data' => $warehouse,
         ], 201);
     }
@@ -88,7 +88,7 @@ class WarehouseController extends Controller
     {
         if ($warehouse->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Warehouse not found',
+                'message' => __('Warehouse not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -114,20 +114,19 @@ class WarehouseController extends Controller
     {
         if ($warehouse->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Warehouse not found',
+                'message' => __('Warehouse not found'),
                 'error' => 'not_found',
             ], 404);
         }
 
         app(WarehouseAccessService::class)->authorizeWarehouse($request->user(), $warehouse->id);
 
-        $validated = $request->validated();
-
-        $warehouse->update($validated);
+        // The default warehouse stays active (a 422 otherwise).
+        $warehouse = app(WarehouseService::class)->update($warehouse, $request->validated());
         $warehouse->loadCount(['locations', 'users']);
 
         return response()->json([
-            'message' => 'Warehouse updated successfully',
+            'message' => __('Warehouse updated successfully'),
             'data' => $warehouse,
         ]);
     }
@@ -142,7 +141,7 @@ class WarehouseController extends Controller
     {
         if ($warehouse->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Warehouse not found',
+                'message' => __('Warehouse not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -163,7 +162,7 @@ class WarehouseController extends Controller
         }
 
         return response()->json([
-            'message' => 'Warehouse deleted successfully',
+            'message' => __('Warehouse deleted successfully'),
         ]);
     }
 }

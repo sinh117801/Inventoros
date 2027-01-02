@@ -54,6 +54,31 @@ class AuthApiTest extends TestCase
 
     // ==================== LOGIN TESTS ====================
 
+    public function test_the_api_sign_in_limit_is_not_used_up_by_web_password_resets(): void
+    {
+        // A plain throttle:5,1 keys a guest on the address alone, so five
+        // reset-link requests from the same office used to lock API sign-in.
+        for ($i = 0; $i < 5; $i++) {
+            $this->post('/forgot-password', ['email' => 'nobody@test.com']);
+        }
+
+        $this->postJson('/api/v1/login', ['email' => 'user@test.com', 'password' => 'password123'])->assertOk();
+    }
+
+    public function test_login_ignores_the_capitals_the_email_is_typed_with(): void
+    {
+        // Stored as user@test.com; the web sign-in already accepts this.
+        $this->postJson('/api/v1/login', [
+            'email' => 'User@Test.com',
+            'password' => 'password123',
+        ])->assertOk()->assertJsonPath('user.email', 'user@test.com');
+
+        $this->postJson('/api/v1/login', [
+            'email' => 'USER@TEST.COM',
+            'password' => 'wrong',
+        ])->assertStatus(422);
+    }
+
     public function test_can_login_with_valid_credentials(): void
     {
         $response = $this->postJson('/api/v1/login', [
@@ -436,6 +461,18 @@ class AuthApiTest extends TestCase
         $response->assertStatus(404);
 
         $this->assertNotNull(PersonalAccessToken::find($tokenId));
+    }
+
+    public function test_revoking_a_non_numeric_token_id_is_not_found(): void
+    {
+        Sanctum::actingAs($this->user);
+        $token = $this->user->createToken('Keep');
+
+        // It used to reach the int-typed controller argument and answer 500.
+        $this->deleteJson('/api/v1/tokens/abc')->assertNotFound();
+        $this->deleteJson('/api/v1/tokens/1.5')->assertNotFound();
+
+        $this->assertNotNull(PersonalAccessToken::find($token->accessToken->id));
     }
 
     public function test_unauthenticated_cannot_create_token(): void

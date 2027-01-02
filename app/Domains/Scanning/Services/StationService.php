@@ -100,7 +100,7 @@ class StationService
         // access does not get an open session back.
         $reference = $this->reference($user, $workflow, $documentType, $documentId);
 
-        $existing = ScanSession::forOrganization((int) $user->organization_id)
+        $findOpen = fn (): ?ScanSession => ScanSession::forOrganization((int) $user->organization_id)
             ->where('user_id', $user->id)
             ->where('workflow', $workflow)
             ->where('status', ScanSession::OPEN)
@@ -108,6 +108,7 @@ class StationService
             ->where('reference_id', $reference['id'])
             ->latest('id')
             ->first();
+        $existing = $findOpen();
 
         if ($existing !== null) {
             // An order held since the pick started (backorder, street date,
@@ -120,6 +121,20 @@ class StationService
             $this->assertPickable($reference['model']);
         }
 
+        try {
+            return $this->createSession($user, $workflow, $reference);
+        } catch (UniqueConstraintViolationException $e) {
+            // Another request opened the same document between the lookup
+            // above and this create (ScanSession::$open_key): resume it.
+            return $findOpen() ?? throw $e;
+        }
+    }
+
+    /**
+     * @param  array{type: string|null, id: int|null, label: string|null, model: mixed}  $reference
+     */
+    private function createSession(User $user, string $workflow, array $reference): ScanSession
+    {
         return DB::transaction(function () use ($user, $workflow, $reference) {
             // A pick holds the order's line rows until it is handed off, so
             // order line edits and deletes refuse while it is open
@@ -321,7 +336,7 @@ class StationService
 
         // A retry of a scan that was applied before the session closed gets
         // its first answer, not a refusal.
-        $existing = $this->existing((int) $user->organization_id, (string) $input['client_id']);
+        $existing = $this->existingFor($user, (string) $input['client_id']);
         if ($existing !== null) {
             return ['scan' => $existing, 'duplicate' => true];
         }
@@ -1271,8 +1286,11 @@ class StationService
             throw StationRefusal::because('Enter a quantity between 1 and 99999.');
         }
 
+        // The audit before its line, the order core's recordCount() and
+        // complete() lock them in, so a count here cannot deadlock with them.
         $audit = StockAudit::withoutGlobalScopes()
             ->where('organization_id', $user->organization_id)
+            ->lockForUpdate()
             ->findOrFail($session->reference_id);
 
         $item = StockAuditItem::query()
@@ -1370,8 +1388,12 @@ class StationService
             ? StockTransfer::withoutGlobalScopes()->where('organization_id', $user->organization_id)->lockForUpdate()->find($original->effect_id)
             : null;
         if ($moved?->reversal_transfer_id !== null) {
+            // A locking read, like the one above: under MySQL's repeatable
+            // read a plain read could use an older snapshot that predates a
+            // reversal committed while this undo waited for the lock, and
+            // name no transfer.
             throw StationRefusal::because('This move was reversed when its review was rejected (:transfer).', [
-                'transfer' => StockTransfer::withoutGlobalScopes()->whereKey($moved->reversal_transfer_id)->value('transfer_number'),
+                'transfer' => StockTransfer::withoutGlobalScopes()->whereKey($moved->reversal_transfer_id)->lockForUpdate()->value('transfer_number'),
             ]);
         }
 
@@ -1460,10 +1482,14 @@ class StationService
      */
     private function undoCount(User $user, ScanSession $session, array $plan, Scan $scan): void
     {
-        $item = StockAuditItem::query()->lockForUpdate()->findOrFail((int) $plan['item_id']);
+        // The audit before its line, as in count().
+        $auditId = StockAuditItem::query()->whereKey((int) $plan['item_id'])->value('stock_audit_id')
+            ?? throw StationRefusal::because('This scan cannot be undone here.');
         $audit = StockAudit::withoutGlobalScopes()
             ->where('organization_id', $user->organization_id)
-            ->findOrFail($item->stock_audit_id);
+            ->lockForUpdate()
+            ->findOrFail($auditId);
+        $item = StockAuditItem::query()->where('stock_audit_id', $audit->id)->lockForUpdate()->findOrFail((int) $plan['item_id']);
 
         if ($plan['previous'] === null) {
             // Core has no "uncount": recording 0 would book the whole line as
@@ -1656,7 +1682,7 @@ class StationService
     {
         $organizationId = (int) $user->organization_id;
 
-        $existing = $this->existing($organizationId, $clientId);
+        $existing = $this->existingFor($user, $clientId);
         if ($existing !== null) {
             return ['scan' => $existing, 'duplicate' => true];
         }
@@ -1683,7 +1709,8 @@ class StationService
 
             return ['scan' => $scan, 'duplicate' => false];
         } catch (UniqueConstraintViolationException $e) {
-            $existing = $this->existing($organizationId, $clientId);
+            // The user's own concurrent retry; a colleague's key is refused.
+            $existing = $this->existingFor($user, $clientId);
             if ($existing !== null) {
                 return ['scan' => $existing, 'duplicate' => true];
             }
@@ -1692,17 +1719,20 @@ class StationService
         } catch (StationRefusal|InsufficientStockException|ApprovalException|InvalidStateException|ShippingException $e) {
             // Nothing was applied (the transaction rolled back). Remember the
             // refusal under the same client id so a retry gets the same answer.
+            // In its own transaction (a savepoint inside a caller's): on
+            // PostgreSQL a failed insert aborts the enclosing transaction, and
+            // the lookup in the catch must still be able to run.
             try {
-                $scan = Scan::create($base + [
+                $scan = DB::transaction(fn () => Scan::create($base + [
                     'action' => $input['action'] ?? (isset($input['undo']) ? 'undo' : $workflow),
                     'outcome' => Scan::REFUSED,
                     'product_id' => isset($input['product_id']) ? (int) $input['product_id'] : null,
                     'quantity' => (int) ($input['quantity'] ?? 0),
                     'message' => mb_substr($e->getMessage(), 0, 500),
                     'refusal_code' => $e instanceof StationRefusal ? $e->refusalCode : null,
-                ]);
+                ]));
             } catch (UniqueConstraintViolationException) {
-                $scan = $this->existing($organizationId, $clientId);
+                $scan = $this->existingFor($user, $clientId);
             }
 
             return ['scan' => $scan, 'duplicate' => false];
@@ -1712,6 +1742,22 @@ class StationService
     private function existing(int $organizationId, string $clientId): ?Scan
     {
         return Scan::forOrganization($organizationId)->where('client_id', $clientId)->first();
+    }
+
+    /**
+     * The user's own earlier scan under this client id. The key is unique
+     * per organization, so one a colleague already used is refused rather
+     * than answered with their scan.
+     */
+    private function existingFor(User $user, string $clientId): ?Scan
+    {
+        $scan = $this->existing((int) $user->organization_id, $clientId);
+
+        if ($scan !== null && (int) $scan->user_id !== (int) $user->id) {
+            throw StationRefusal::because('This scan could not be sent. Scan it again.');
+        }
+
+        return $scan;
     }
 
     private function transferAndMaybeComplete(User $user, Product $product, ?ProductVariant $variant, int $from, int $to, int $quantity): StockTransfer

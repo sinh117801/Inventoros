@@ -8,6 +8,7 @@ use App\Domains\Catalog\Imports\ProductsImport;
 use App\Domains\Notifications\Services\NotificationService;
 use App\Domains\Organizations\Models\User;
 use App\Domains\Organizations\Services\ActiveOrganization;
+use App\Support\ImportProgress;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -15,7 +16,6 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Storage;
-use Maatwebsite\Excel\Facades\Excel;
 use PhpOffice\PhpSpreadsheet\Exception as SpreadsheetException;
 use Throwable;
 
@@ -40,8 +40,9 @@ final class ProcessProductImportJob implements ShouldQueue
 
     /**
      * Spread retries out so a transiently-unavailable DB or mail backend has
-     * time to recover. ProductsImport upserts by SKU, so re-running a
-     * partially-completed import is safe.
+     * time to recover. A retry carries on after the last chunk of rows the
+     * stopped attempt saved (ImportProgress); ProductsImport upserts by SKU,
+     * so redoing a chunk is safe.
      *
      * @return array<int, int>
      */
@@ -56,7 +57,8 @@ final class ProcessProductImportJob implements ShouldQueue
         public string $disk,
         public string $path,
         // Chosen from the detected upload content by the controller; null for
-        // jobs queued before this was recorded (the reader then follows the name).
+        // jobs queued before this was recorded (the import then works the
+        // type out from the file's content, as the controller did).
         public ?string $readerType = null,
     ) {}
 
@@ -68,7 +70,7 @@ final class ProcessProductImportJob implements ShouldQueue
             ?? throw (new ModelNotFoundException)->setModel(User::class, [$this->userId]);
         $import = new ProductsImport($this->organizationId, $importer);
         try {
-            Excel::import($import, $this->path, $this->disk, $this->readerType);
+            $import->importFile($this->path, $this->disk, $this->readerType, resumable: true);
         } catch (SpreadsheetException $e) {
             // An unreadable workbook fails the same way on every attempt.
             $this->fail($e);
@@ -90,11 +92,13 @@ final class ProcessProductImportJob implements ShouldQueue
         // retryable failure must leave the file in place for the next attempt.
         // failed() removes it after the final attempt.
         Storage::disk($this->disk)->delete($this->path);
+        (new ImportProgress($this->disk, $this->path))->forget();
     }
 
     public function failed(Throwable $exception): void
     {
         Storage::disk($this->disk)->delete($this->path);
+        (new ImportProgress($this->disk, $this->path))->forget();
 
         NotificationService::createImportFailedNotification(
             $this->organizationId,

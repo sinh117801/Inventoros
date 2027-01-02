@@ -191,10 +191,12 @@ Validation errors additionally include the standard Laravel `errors` map:
 | ----------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `401`       | `unauthenticated`                                                    | Missing/invalid Bearer token.                                                |
 | `403`       | `forbidden`                                                          | Authenticated but lacks required permission.                                 |
-| `404`       | `not_found`                                                          | Resource doesn't exist or belongs to another organization. A foreign id in the request **body** is a `422` validation error instead. |
+| `404`       | `not_found`                                                          | Resource doesn't exist or belongs to another organization. A foreign id, or a deleted product, in the request **body** is a `422` validation error instead. |
 | `422`       | `invalid_state`, `already_processed`, `no_items`, `item_mismatch`, `has_orders`, `missing_recipient`, `insufficient_stock`, `cannot_edit`, `cannot_send`, `cannot_delete`, `cannot_receive`, `cannot_cancel`, `no_items_received`, `has_products`, `has_stock`, `has_open_transfers`, `has_open_audits`, `cannot_delete_default`, `option_in_use`, `max_options_exceeded`, `duplicate_option`, `invalid_product_type`, `circular_reference`, `no_components`, `invalid_status`, `invalid_data_source`, `invalid_columns` | Domain rule violation (in addition to standard validation errors). |
 | `429`       | (no `error` field; see `Retry-After` header)                         | Rate limit exceeded.                                                         |
 | `500`       | `query_failed`                                                       | Saved-report execution failure.                                              |
+
+A list's `status` filter takes several values, sent as `status[]=pending&status[]=shipped`: rows with any of them are listed. Other list filters take one value; send them once. An empty filter is ignored like a missing one.
 
 ## Resource overview
 
@@ -217,16 +219,16 @@ All paths are relative to `/api/v1`.
 | Shipments             | `GET/POST /orders/{id}/shipments`, `GET /shipments`, `GET /shipments/{id}`, `POST /shipments/{id}/{rates,buy-label,void-label,ship}` |
 | Customers             | `GET/POST /customers`, `GET/PUT/DELETE /customers/{id}`, `GET /customers/{id}/orders`            |
 | Returns (RMA)         | `GET/POST /returns`, `GET /returns/{id}`, `PATCH /returns/{id}/items`, `POST /returns/{id}/{approve,receive,complete,reject}` |
-| Stock Transfers       | `GET/POST /stock-transfers`, `GET /stock-transfers/{id}`, `POST /stock-transfers/{id}/{ship,complete,cancel}` |
+| Stock Transfers       | `GET/POST /stock-transfers`, `GET /stock-transfers/{id}`, `POST /stock-transfers/{id}/{prepare,ship,complete,cancel}` |
 | Stock Adjustments     | `GET/POST /stock-adjustments`, `GET /stock-adjustments/{id}`                                     |
-| Stock Audits          | `GET/POST /stock-audits`, `GET /stock-audits/{id}`, `POST /stock-audits/{id}/{start,complete}`, `POST /stock-audits/{id}/items/{item}/count` |
+| Stock Audits          | `GET/POST /stock-audits`, `GET /stock-audits/{id}`, `GET /stock-audits/{id}/items`, `GET /stock-audits/{id}/items/{item}`, `GET /stock-audits/{id}/lookup`, `POST /stock-audits/{id}/{start,complete}`, `POST /stock-audits/{id}/items/{item}/{count,review}` |
 | Suppliers             | `GET/POST /suppliers`, `GET/PUT/DELETE /suppliers/{id}`                                          |
 | Purchase Orders       | `GET/POST /purchase-orders`, `GET/PUT/DELETE /purchase-orders/{id}`, `POST /purchase-orders/{id}/{receive,send,mark-sent,cancel,submit-for-approval}` |
 | Approvals             | `GET /approvals`, `GET /approvals/mine`, `POST /approvals/{type}/{id}/{approve,reject}` (`type` is `purchase_order`, `stock_adjustment`, `stock_transfer` or `sales_order`) |
 | Work Orders           | `GET/POST /work-orders`, `GET/DELETE /work-orders/{id}`, `POST /work-orders/{id}/{start,complete,cancel}` |
 | Barcode Lookup        | `GET /barcode/{code}`                                                                            |
 | Permission Sets       | `GET/POST /permission-sets`, `GET /permission-sets/categories`, `GET/PUT/DELETE /permission-sets/{id}` |
-| Saved Reports         | `GET/POST /reports`, `GET/PUT/DELETE /reports/{id}`, `GET /reports/{id}/export` (CSV)            |
+| Saved Reports         | `GET/POST /reports`, `GET/PUT/DELETE /reports/{id}`, `GET /reports/{id}/export` (`?format=csv`, `xlsx` or `pdf`)            |
 | Webhooks              | `GET/POST /webhooks`, `GET/PUT/DELETE /webhooks/{id}`, `POST /webhooks/{id}/regenerate-secret`, `GET /webhooks/{id}/deliveries` |
 | Users                 | `GET/POST /users`, `GET/PUT /users/{id}`                                                          |
 
@@ -249,7 +251,7 @@ TOKEN="1|paste-your-token-here"
 curl -G "${APP_URL}/api/v1/products" \
   -H "Authorization: Bearer ${TOKEN}" \
   -H "Accept: application/json" \
-  --data-urlencode "out_of_stock=1" \
+  --data-urlencode "low_stock=1" \
   --data-urlencode "per_page=25"
 ```
 

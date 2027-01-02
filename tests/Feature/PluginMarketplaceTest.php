@@ -254,7 +254,7 @@ final class PluginMarketplaceTest extends TestCase
         $this->assertStringContainsString('INVENTOROS_MARKETPLACE_PUBLIC_KEY', $messages['plugins']['marketplace']['notConfigured']);
 
         $page = (string) file_get_contents(resource_path('js/Pages/Plugins/Index.vue'));
-        $this->assertStringContainsString("v-if=\"!marketplace.configured\"", $page);
+        $this->assertStringContainsString('v-if="!marketplace.configured"', $page);
         $this->assertStringContainsString("t('plugins.marketplace.notConfigured')", $page);
         $this->assertStringContainsString('marketplace.configured && item.has_access', $page);
     }
@@ -270,6 +270,22 @@ final class PluginMarketplaceTest extends TestCase
                 ->where('marketplace.plugins', [])
                 ->where('marketplace.error', fn ($error) => str_contains((string) $error, 'marketplace'))
             );
+    }
+
+    public function test_a_malformed_catalog_entry_does_not_take_the_page_down(): void
+    {
+        $slug = $this->slug();
+        $entry = $this->entry($slug, 'zip', ['name' => ['en' => 'Nested'], 'summary' => ['x'], 'pricing_type' => ['paid']]);
+        Http::fake([self::BASE.'/plugins' => Http::response(['data' => [$entry]])]);
+
+        $this->actingAs($this->admin)
+            ->get(route('plugins.marketplace'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('marketplace.plugins.0.slug', $slug)
+                ->where('marketplace.plugins.0.name', $slug)
+                ->where('marketplace.plugins.0.summary', '')
+                ->where('marketplace.plugins.0.pricing_type', 'free'));
     }
 
     public function test_a_viewer_can_browse_but_not_install(): void
@@ -526,6 +542,26 @@ final class PluginMarketplaceTest extends TestCase
 
         // The deactivate/activate around the file swap is part of the update.
         $this->assertSame(0, ActivityLog::query()->withoutGlobalScopes()->whereIn('action', ['plugin.activated', 'plugin.deactivated'])->count());
+    }
+
+    public function test_install_and_update_messages_are_in_the_admins_language(): void
+    {
+        $this->withUnencryptedCookie('locale', 'de');
+
+        $slug = $this->slug();
+        $bytes = $this->zipBytes($slug, ['version' => '1.2.0']);
+        $this->fakeMarketplace($this->entry($slug, $bytes, ['version' => '1.2.0']), $bytes);
+        $installed = $this->install($slug)->assertSessionHas('success')->getSession()->get('success');
+        $this->assertStringContainsString('1.2.0 wurde installiert', $installed);
+
+        $other = $this->slug();
+        $this->makeFixturePlugin(['version' => '1.0.0'], [], $other);
+        $this->markMarketplaceInstalled($other);
+        $bytes = $this->zipBytes($other, ['version' => '2.0.0']);
+        $this->fakeMarketplace($this->entry($other, $bytes, ['version' => '2.0.0']), $bytes);
+        $updated = $this->actingAs($this->admin)->post(route('plugins.marketplace.update', $other))
+            ->assertSessionHas('success')->getSession()->get('success');
+        $this->assertStringContainsString('von 1.0.0 auf 2.0.0 aktualisiert', $updated);
     }
 
     private function securityEvent(string $action): ActivityLog
@@ -808,6 +844,18 @@ final class PluginMarketplaceTest extends TestCase
     }
 
     // ---------------------------------------------------------------- account
+
+    public function test_marketplace_actions_have_their_own_limit_not_one_shared_with_other_routes(): void
+    {
+        // The organization switch allows 30 a minute; eleven of those must
+        // not use up the ten marketplace actions a minute.
+        for ($i = 0; $i < 11; $i++) {
+            $this->actingAs($this->admin)->post(route('organizations.switch'), ['organization_id' => 0]);
+        }
+
+        $this->actingAs($this->admin)->post(route('plugins.marketplace.connect'), ['token' => ''])
+            ->assertSessionHasErrors('token');
+    }
 
     public function test_connecting_an_account_validates_and_stores_the_token_encrypted(): void
     {

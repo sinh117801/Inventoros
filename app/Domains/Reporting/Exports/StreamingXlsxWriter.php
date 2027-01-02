@@ -39,6 +39,13 @@ use Throwable;
  * written to the file and dropped, so memory stays flat however large the
  * export is.
  *
+ * Pages are read by key, not by offset: each continues after the last row of
+ * the one before, in the export's own order. Rows added or deleted while the
+ * export runs therefore cannot shift the pages: a row is written at most once,
+ * and one that exists and matches for the whole export exactly once. For that
+ * the order must end in the model's key, and the columns before it must not
+ * change once a row is created.
+ *
  * The file reads back the same as Laravel Excel's: the sheet is named
  * "Worksheet", every value goes through the same value binder (so numeric
  * text becomes a number, and so on), and values Laravel Excel leaves out
@@ -143,12 +150,9 @@ class StreamingXlsxWriter
                 }
             }
 
-            // Pages in the export's own order, as Laravel Excel reads them
-            // (each export orders by a unique column last; see
-            // ExportOrderingTest). lazyById() would reorder the rows.
             $chunkSize = (int) config('excel.exports.chunk_size', 1000);
 
-            foreach ($export->query()->lazy($chunkSize) as $model) {
+            foreach (KeysetPager::rows($export->query(), $chunkSize) as $model) {
                 $mapped = $export instanceof WithMapping ? $export->map($model) : $model;
 
                 foreach (ArrayHelper::ensureMultipleRows(Sheet::mapArraybleRow($mapped)) as $row) {

@@ -420,7 +420,7 @@ const fieldError = 'mt-1 text-xs text-status-danger';
                                         </div>
                                         <input :aria-label="t('common.price')" v-model="currencyPrice.price" type="number" step="0.01" min="0" :class="fieldInput + ' ps-8'" />
                                     </div>
-                                    <Button type="button" variant="danger" size="icon" @click="removeCurrency(index)">
+                                    <Button type="button" variant="danger" size="icon" :aria-label="t('common.delete')" @click="removeCurrency(index)">
                                         <X :size="16" />
                                     </Button>
                                 </div>
@@ -619,11 +619,12 @@ const fieldError = 'mt-1 text-xs text-status-danger';
                 <!-- Notes (Full Width) -->
                 <div class="lg:col-span-2">
                     <Card :padded="false">
-                        <div class="px-5 pt-5"><h2 class="text-balance text-sm font-semibold text-text-primary">{{ t('common.notes') }}</h2></div>
+                        <div class="px-5 pt-5"><h2 id="notes-heading" class="text-balance text-sm font-semibold text-text-primary">{{ t('common.notes') }}</h2></div>
                         <div class="p-5">
                             <textarea
                                 id="notes"
                                 v-model="form.notes"
+                                aria-labelledby="notes-heading"
                                 rows="3"
                                 :class="fieldArea"
                                 :placeholder="t('products.create.notesPlaceholder')"

@@ -39,6 +39,12 @@ class FailedJobsController extends Controller
      */
     private const LOCK_SECONDS = self::RETRY_BATCH * 2;
 
+    private const RETRIED = 'retried';
+
+    private const GONE = 'gone';
+
+    private const FAILED = 'failed';
+
     public function __construct(
         private readonly FailedJobs $failedJobs,
         private readonly SecurityEventLogger $securityEvents,
@@ -76,9 +82,11 @@ class FailedJobsController extends Controller
                     : __('This job cannot be retried: its class no longer exists.'));
             }
 
-            return $this->requeue($request, $job)
-                ? back()->with('success', __('The job was put back on the queue.'))
-                : back()->with('error', __('The job could not be retried. See the application log.'));
+            return match ($this->requeue($request, $job)) {
+                self::RETRIED => back()->with('success', __('The job was put back on the queue.')),
+                self::GONE => back()->with('error', __('That failed job is no longer in the list.')),
+                default => back()->with('error', __('The job could not be retried. See the application log.')),
+            };
         });
     }
 
@@ -87,32 +95,56 @@ class FailedJobsController extends Controller
         return $this->exclusively(function () use ($request) {
             $retried = 0;
             $failed = 0;
+            $stopped = false;
             $deadline = now()->addSeconds(self::RETRY_SECONDS);
 
             // Only jobs put back count towards the batch, so ones that keep
             // failing do not stop the rest from being reached.
             foreach ($this->failedJobs->retryable() as $job) {
-                $this->requeue($request, $job) ? $retried++ : $failed++;
+                // One that has gone meanwhile is neither put back nor failed.
+                match ($this->requeue($request, $job)) {
+                    self::RETRIED => $retried++,
+                    self::FAILED => $failed++,
+                    self::GONE => null,
+                };
 
                 if ($retried >= self::RETRY_BATCH || now()->greaterThanOrEqualTo($deadline)) {
+                    $stopped = true;
                     break;
                 }
             }
 
-            $remaining = $this->failedJobs->retryableCount();
+            // A batch that read every job leaves only the ones that failed
+            // again. One that stopped early counts what is left, up to a
+            // limit: past it the exact number does not matter, and reading
+            // every row of a large backlog would outlast the request.
+            $remaining = $failed;
+            $shown = $failed;
+
+            if ($stopped) {
+                $left = $this->failedJobs->retryableCount(FailedJobs::COUNT_LIMIT + 1, FailedJobs::SCAN_LIMIT);
+                $remaining = $left['count'];
+                // A count cut short by the row limit means "at least". With
+                // none found, the admin is not asked to click again.
+                $shown = match (true) {
+                    $remaining > FailedJobs::COUNT_LIMIT => FailedJobs::COUNT_LIMIT.'+',
+                    ! $left['complete'] && $remaining > 0 => $remaining.'+',
+                    default => $remaining,
+                };
+            }
 
             if ($failed > 0) {
                 return back()->with('error', __('Jobs put back on the queue: :count. Jobs that could not be retried: :failed. Retryable jobs left: :remaining. See the application log.', [
                     'count' => $retried,
                     'failed' => $failed,
-                    'remaining' => $remaining,
+                    'remaining' => $shown,
                 ]));
             }
 
             if ($remaining > 0) {
                 return back()->with('success', __('Jobs put back on the queue: :count. Retryable jobs left: :remaining. Click Retry all again.', [
                     'count' => $retried,
-                    'remaining' => $remaining,
+                    'remaining' => $shown,
                 ]));
             }
 
@@ -156,16 +188,20 @@ class FailedJobsController extends Controller
     }
 
     /**
+     * Put a job back on the queue: RETRIED, GONE when its row was deleted
+     * meanwhile, or FAILED (logged).
+     *
      * @param  array{uuid: string, name: string|null}  $job
+     * @return self::RETRIED|self::GONE|self::FAILED
      */
-    private function requeue(Request $request, array $job): bool
+    private function requeue(Request $request, array $job): string
     {
         try {
             Artisan::call('queue:retry', ['id' => [$job['uuid']]]);
 
             // The command exits 0 even when the row has gone meanwhile.
             if (str_contains(Artisan::output(), 'Unable to find')) {
-                return false;
+                return self::GONE;
             }
         } catch (\Throwable $e) {
             Log::warning('A failed job could not be retried', [
@@ -174,12 +210,12 @@ class FailedJobsController extends Controller
                 'error' => $e->getMessage(),
             ]);
 
-            return false;
+            return self::FAILED;
         }
 
         $this->record($request, SecurityEvent::FAILED_JOB_RETRIED, $job);
 
-        return true;
+        return self::RETRIED;
     }
 
     /**

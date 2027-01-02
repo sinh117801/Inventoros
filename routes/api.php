@@ -78,8 +78,9 @@ use Illuminate\Support\Facades\Route;
 
 // API Version 1
 Route::prefix('v1')->as('api.')->middleware('throttle:api')->group(function () {
-    // Public routes (rate limited)
-    Route::middleware('throttle:5,1')->group(function () {
+    // Public routes (rate limited). Its own counter: a plain throttle:5,1
+    // keys a guest on the address alone, shared with every such web route.
+    Route::middleware('throttle:5,1,api-login')->group(function () {
         Route::post('/login', [AuthController::class, 'login']);
     });
 
@@ -89,7 +90,7 @@ Route::prefix('v1')->as('api.')->middleware('throttle:api')->group(function () {
         Route::post('/logout', [AuthController::class, 'logout']);
         Route::get('/user', [AuthController::class, 'user']);
         Route::post('/tokens', [AuthController::class, 'createToken']);
-        Route::delete('/tokens/{tokenId}', [AuthController::class, 'revokeToken']);
+        Route::delete('/tokens/{tokenId}', [AuthController::class, 'revokeToken'])->whereNumber('tokenId');
 
         Route::prefix('organization')->name('organization.')->middleware('api.permission:manage_members')->group(function () {
             Route::get('members', [OrganizationMemberController::class, 'index'])->name('members.index');

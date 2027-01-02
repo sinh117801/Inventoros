@@ -238,6 +238,63 @@ class EasyPostCarrierTest extends TestCase
         $this->assertNull($shipment->label_url);
     }
 
+    public function test_rates_fetched_while_a_label_is_bought_do_not_replace_the_bought_shipment(): void
+    {
+        $shipment = $this->ratedShipment();
+        $boughtFor = $shipment->carrier_shipment_id;
+        Http::fake([
+            // Another tab buys the label while this one asks for new rates.
+            'api.easypost.com/v2/shipments' => function () use ($shipment) {
+                Shipment::withoutGlobalScopes()->whereKey($shipment->id)->update([
+                    'status' => ShipmentStatus::LABEL_CREATED->value,
+                    'label_url' => self::LABEL_URL,
+                ]);
+
+                $other = $this->easyPostFixture('shipment_with_rates');
+                $other['id'] = 'shp_0000000000000000000000000000other';
+
+                return Http::response($other, 201);
+            },
+        ]);
+
+        try {
+            $this->service()->fetchRates($shipment);
+            $this->fail('Expected the rates to be refused.');
+        } catch (ShippingException $e) {
+            $this->assertStringContainsString('pending', $e->getMessage());
+        }
+
+        $this->assertSame($boughtFor, $shipment->fresh()->carrier_shipment_id, 'a void must still refund the label that was bought');
+    }
+
+    public function test_a_shipment_cancelled_while_its_label_is_bought_stays_cancelled_and_the_label_is_voided(): void
+    {
+        $shipment = $this->ratedShipment();
+        Http::fake([
+            // The shipment is cancelled (by hand, or with its order) while
+            // EasyPost is still selling the label.
+            'api.easypost.com/v2/shipments/*/buy' => function () use ($shipment) {
+                Shipment::withoutGlobalScopes()->whereKey($shipment->id)->update(['status' => ShipmentStatus::CANCELLED->value]);
+
+                return Http::response($this->easyPostFixture('shipment_bought'));
+            },
+            'api.easypost.com/v2/shipments/*/refund' => Http::response($this->easyPostFixture('shipment_refund_submitted')),
+        ]);
+
+        try {
+            $this->service()->buyLabel($shipment, 'rate_3f1b2c4d5e6f4a7b8c9d0e1f2a3b4c5d');
+            $this->fail('Expected the purchase to be refused.');
+        } catch (ShippingException $e) {
+            $this->assertStringContainsString('cancelled while its label was being bought', $e->getMessage());
+        }
+
+        $fresh = $shipment->fresh();
+        $this->assertSame(ShipmentStatus::CANCELLED, $fresh->status);
+        // The bought label is kept on record, and refunded.
+        $this->assertSame('9400100208271109836487', $fresh->tracking_number);
+        Http::assertSent(fn (Request $r) => $r->url() === 'https://api.easypost.com/v2/shipments/shp_4d7f2c9b1e5a4f0e9c3b8a2d6e1f0a7b/refund');
+    }
+
     public function test_voiding_a_label_requests_a_refund_and_cancels_the_shipment(): void
     {
         $shipment = $this->boughtShipment();

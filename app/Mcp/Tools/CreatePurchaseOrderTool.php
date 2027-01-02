@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Domains\Catalog\Support\VariantLineValidator;
+use App\Domains\Currency\Support\Currencies;
 use App\Domains\Purchasing\Services\PurchaseOrderExchangeRates;
 use App\Domains\Purchasing\Services\PurchaseOrderService;
+use App\Domains\Purchasing\Support\PurchaseOrderCurrencies;
 use App\Mcp\Support\UntrustedText;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\Rule;
@@ -28,7 +30,7 @@ class CreatePurchaseOrderTool extends McpTool
             'supplier_id' => $schema->integer()->required()->description('Supplier id within the caller\'s organization.'),
             'order_date' => $schema->string()->required()->description('ISO date the PO is dated.'),
             'expected_date' => $schema->string()->description('ISO date items are expected.'),
-            'currency' => $schema->string()->required()->description('ISO 4217 currency code.'),
+            'currency' => $schema->string()->required()->description('Three-letter currency code: one of the configured currencies ('.Currencies::configuredList().'), the organization\'s or the supplier\'s own currency.'),
             'shipping' => $schema->number()->description('Shipping cost (default 0).'),
             'tax' => $schema->number()->description('PO-level tax amount (default 0), for a PO whose lines have no tax_rate. Refused when any line has a tax_rate.'),
             'notes' => $schema->string()->description('Internal notes.'),
@@ -46,18 +48,23 @@ class CreatePurchaseOrderTool extends McpTool
 
         $orgId = $this->organizationId();
 
+        if (is_string($request->get('currency'))) {
+            $request->setArguments(['currency' => PurchaseOrderCurrencies::normalise($request->get('currency'))] + $request->all());
+        }
+
         $validated = $request->validate([
             'supplier_id' => ['required', 'integer', Rule::exists('suppliers', 'id')->where('organization_id', $orgId)],
             'order_date' => ['required', 'date'],
             'expected_date' => ['nullable', 'date', 'after_or_equal:order_date'],
-            'currency' => ['required', 'string', 'max:3'],
+            // A configured currency, the organization's or the supplier's, in capitals.
+            'currency' => ['required', 'string', PurchaseOrderCurrencies::rule($orgId, $request->get('supplier_id'))],
             'shipping' => ['nullable', 'numeric', 'decimal:0,2', 'min:0'],
             'tax' => ['nullable', 'numeric', 'decimal:0,2', 'min:0'],
             'notes' => ['nullable', 'string', 'max:5000'],
             'items' => ['required', 'array', 'min:1', 'max:200'],
-            'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'id')->where('organization_id', $orgId)],
+            'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'id')->where('organization_id', $orgId)->whereNull('deleted_at')],
             'items.*.product_variant_id' => ['nullable', 'integer', Rule::exists('product_variants', 'id')->where('organization_id', $orgId)->whereNull('deleted_at')],
-            'items.*.quantity' => ['required', 'integer', 'min:1'],
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:2147483647'],
             'items.*.unit_cost' => ['required', 'numeric', 'decimal:0,2', 'min:0'],
             'items.*.supplier_sku' => ['nullable', 'string', 'max:255'],
             'items.*.tax_rate' => ['nullable', 'numeric', 'decimal:0,3', 'min:0', 'max:100'],

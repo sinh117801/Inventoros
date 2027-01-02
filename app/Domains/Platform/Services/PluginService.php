@@ -63,12 +63,14 @@ final class PluginService
     /**
      * Get all installed plugins with their metadata.
      *
-     * @return array<int, array{slug: string, name: string, description: string, version: string, author: string, author_url: string, requires: string, main_file: string, is_active: bool, activated_at: string|null, path: string}> List of plugin data arrays
+     * @return array<int, array{slug: string, name: string, description: string, version: string, author: string, author_url: string, requires: string, main_file: string, is_active: bool, activated_at: string|null}> List of plugin data arrays
      */
     public function getAllPlugins(): array
     {
         $plugins = [];
         $directories = File::directories($this->pluginsPath);
+        // Every plugin's activation status, in one query.
+        $records = Plugin::query()->get(['slug', 'is_active', 'activated_at'])->keyBy('slug');
 
         foreach ($directories as $directory) {
             $pluginSlug = basename($directory);
@@ -86,8 +88,7 @@ final class PluginService
                     continue;
                 }
 
-                // Get activation status from database
-                $dbPlugin = Plugin::where('slug', $pluginSlug)->first();
+                $dbPlugin = $records->get($pluginSlug);
 
                 $plugins[] = [
                     'slug' => $pluginSlug,
@@ -105,7 +106,6 @@ final class PluginService
                     'main_file' => $manifest['main_file'] ?? 'Plugin.php',
                     'is_active' => $dbPlugin ? $dbPlugin->is_active : false,
                     'activated_at' => $dbPlugin ? $dbPlugin->activated_at : null,
-                    'path' => $directory,
                 ];
             }
         }

@@ -33,7 +33,9 @@ final class UserManagementService
         return DB::transaction(function () use ($actor, $data) {
             $newUser = User::create([
                 'name' => $data['name'],
-                'email' => $data['email'],
+                // Stored lowercase like every other way an account gets an
+                // address, so its owner can sign in whatever capitals they type.
+                'email' => mb_strtolower(trim($data['email'])),
                 'password' => Hash::make($data['password']),
                 'organization_id' => $actor->organization_id,
                 'role' => $data['role'],
@@ -75,30 +77,38 @@ final class UserManagementService
 
         $this->assertCanAssignRoles($data['role_ids'] ?? [], $actor, $data['role']);
 
-        // Don't allow removing admin from the last admin
-        if ($data['role'] !== 'admin' && $user->role === 'admin') {
-            $adminCount = User::where('organization_id', $actor->organization_id)
-                ->where('role', 'admin')
-                ->count();
-
-            if ($adminCount <= 1) {
-                throw ValidationException::withMessages([
-                    'role' => 'Cannot remove admin role from the last administrator.',
-                ]);
-            }
-        }
-
         $updateData = [
             'name' => $data['name'],
-            'email' => $data['email'],
             'role' => $data['role'],
         ];
+
+        // A new address is stored lowercase. An unchanged one (ignoring case)
+        // stays exactly as stored.
+        if (mb_strtolower(trim((string) $data['email'])) !== mb_strtolower((string) $user->email)) {
+            $updateData['email'] = mb_strtolower(trim((string) $data['email']));
+        }
 
         if (! empty($data['password'])) {
             $updateData['password'] = Hash::make($data['password']);
         }
 
         DB::transaction(function () use ($user, $actor, $updateData, $data) {
+            // Don't allow removing admin from the last admin. Administrators
+            // added from other organizations count, as on the member screens.
+            // Checked and written under the organization's lock, so two
+            // administrators demoting each other cannot both pass.
+            if ($data['role'] !== 'admin') {
+                $memberships = app(OrganizationMembershipService::class);
+                $memberships->lockAdministrators((int) $actor->organization_id);
+                $user->refresh();
+
+                if ($user->role === 'admin' && $memberships->isLastAdministrator((int) $actor->organization_id, $user)) {
+                    throw ValidationException::withMessages([
+                        'role' => __('Cannot remove admin role from the last administrator.'),
+                    ]);
+                }
+            }
+
             $user->update($updateData);
 
             // An administrator setting someone else's password is a reset on

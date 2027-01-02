@@ -17,7 +17,6 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -30,6 +29,14 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class ReportBuilderController extends Controller
 {
+    /**
+     * Bounds on what one report may ask for: each filter is a condition in
+     * the query, and no data source has anywhere near this many columns.
+     */
+    private const MAX_FILTERS = 50;
+
+    private const MAX_COLUMNS = 100;
+
     public function __construct(
         private readonly ReportDataService $reportDataService,
         private readonly SavedReportRenderer $renderer,
@@ -96,9 +103,9 @@ class ReportBuilderController extends Controller
             'name' => 'required|string|max:255',
             'description' => 'nullable|string|max:1000',
             'data_source' => 'required|string|max:50',
-            'columns' => 'required|array|min:1',
+            'columns' => 'required|array|min:1|max:'.self::MAX_COLUMNS,
             'columns.*' => 'string|max:100',
-            'filters' => 'nullable|array',
+            'filters' => 'nullable|array|max:'.self::MAX_FILTERS,
             'filters.*.field' => 'required_with:filters|string|max:100',
             'filters.*.operator' => 'required_with:filters|string|max:20',
             'filters.*.value' => 'nullable|string|max:500',
@@ -292,9 +299,9 @@ class ReportBuilderController extends Controller
             'name' => 'required|string|max:255',
             'description' => 'nullable|string|max:1000',
             'data_source' => 'required|string|max:50',
-            'columns' => 'required|array|min:1',
+            'columns' => 'required|array|min:1|max:'.self::MAX_COLUMNS,
             'columns.*' => 'string|max:100',
-            'filters' => 'nullable|array',
+            'filters' => 'nullable|array|max:'.self::MAX_FILTERS,
             'filters.*.field' => 'required_with:filters|string|max:100',
             'filters.*.operator' => 'required_with:filters|string|max:20',
             'filters.*.value' => 'nullable|string|max:500',
@@ -379,10 +386,7 @@ class ReportBuilderController extends Controller
 
         $rendered = $this->renderer->render($savedReport, $user, $format);
 
-        // Keep the original download name shape for saved reports, with the
-        // name reduced to a slug: "/" or "\" in a filename makes the
-        // download fail.
-        $filename = (Str::slug($savedReport->name, '_') ?: 'report').'_'.now()->format('Y-m-d').'.'.$format;
+        $filename = $this->renderer->downloadFilename($savedReport, $format);
 
         return response()->streamDownload(function () use ($rendered): void {
             echo $rendered->content;
@@ -401,9 +405,9 @@ class ReportBuilderController extends Controller
 
         $validated = $request->validate([
             'data_source' => 'required|string|max:50',
-            'columns' => 'required|array|min:1',
+            'columns' => 'required|array|min:1|max:'.self::MAX_COLUMNS,
             'columns.*' => 'string|max:100',
-            'filters' => 'nullable|array',
+            'filters' => 'nullable|array|max:'.self::MAX_FILTERS,
             'filters.*.field' => 'required_with:filters|string|max:100',
             'filters.*.operator' => 'required_with:filters|string|max:20',
             'filters.*.value' => 'nullable|string|max:500',
@@ -420,7 +424,7 @@ class ReportBuilderController extends Controller
         $requestedColumns = array_intersect($validated['columns'], $validColumns);
 
         if (empty($requestedColumns)) {
-            return response()->json(['error' => 'No valid columns selected.'], 422);
+            return response()->json(['error' => __('No valid columns selected.')], 422);
         }
 
         try {

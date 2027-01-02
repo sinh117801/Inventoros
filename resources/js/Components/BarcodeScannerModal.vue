@@ -100,14 +100,12 @@ const submitManualCode = () => {
     }
 };
 
-const toggleMode = () => {
-    if (scannerMode.value === 'camera') {
-        scannerMode.value = 'manual';
-        scannerEnabled.value = false;
-    } else {
-        scannerMode.value = 'camera';
-        scannerEnabled.value = true;
-    }
+// Each mode button selects its own mode; pressing the one already selected
+// changes nothing and keeps what was found.
+const setMode = (mode) => {
+    if (scannerMode.value === mode) return;
+    scannerMode.value = mode;
+    scannerEnabled.value = mode === 'camera';
     errorMessage.value = '';
     foundProduct.value = null;
     foundVariant.value = null;
@@ -141,7 +139,7 @@ const selectProduct = () => {
                         <h3 class="text-lg font-medium text-gray-900 dark:text-gray-100">
                             {{ t('stockAdjustments.create.scanBarcode') }}
                         </h3>
-                        <button @click="close" class="text-gray-400 hover:text-gray-500">
+                        <button type="button" :aria-label="t('common.close')" @click="close" class="text-gray-400 hover:text-gray-500">
                             <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                             </svg>
@@ -153,7 +151,9 @@ const selectProduct = () => {
                         <!-- Mode Toggle -->
                         <div class="flex items-center justify-center gap-2">
                             <button
-                                @click="toggleMode"
+                                type="button"
+                                :aria-pressed="scannerMode === 'camera'"
+                                @click="setMode('camera')"
                                 :class="[
                                     'px-4 py-2 text-sm rounded-md transition-colors',
                                     scannerMode === 'camera'
@@ -168,7 +168,9 @@ const selectProduct = () => {
                                 {{ t('components.barcodeScanner.camera') }}
                             </button>
                             <button
-                                @click="toggleMode"
+                                type="button"
+                                :aria-pressed="scannerMode === 'manual'"
+                                @click="setMode('manual')"
                                 :class="[
                                     'px-4 py-2 text-sm rounded-md transition-colors',
                                     scannerMode === 'manual'

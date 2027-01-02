@@ -6,12 +6,14 @@ namespace App\Domains\Stock\Models;
 
 use App\Domains\Organizations\Models\Organization;
 use App\Domains\Organizations\Models\User;
+use App\Domains\Organizations\Support\OrganizationCalendar;
 use App\Domains\Platform\Concerns\LogsActivity;
 use App\Domains\Platform\Support\SequenceNumber;
 use App\Domains\Stock\Models\Warehouse;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * Represents a stock transfer between two locations.
@@ -143,13 +145,14 @@ class StockTransfer extends Model
     }
 
     /**
-     * Get the source location.
+     * Get the source location, archived or not: the transfer's history keeps
+     * naming it.
      *
      * @return \Illuminate\Database\Eloquent\Relations\BelongsTo<\App\Domains\Stock\Models\ProductLocation, $this>
      */
     public function fromLocation(): BelongsTo
     {
-        return $this->belongsTo(ProductLocation::class, 'from_location_id');
+        return $this->belongsTo(ProductLocation::class, 'from_location_id')->withTrashed();
     }
 
     /**
@@ -159,7 +162,7 @@ class StockTransfer extends Model
      */
     public function toLocation(): BelongsTo
     {
-        return $this->belongsTo(ProductLocation::class, 'to_location_id');
+        return $this->belongsTo(ProductLocation::class, 'to_location_id')->withTrashed();
     }
 
     /**
@@ -202,6 +205,16 @@ class StockTransfer extends Model
     public function reversalTransfer(): BelongsTo
     {
         return $this->belongsTo(self::class, 'reversal_transfer_id');
+    }
+
+    /**
+     * On a reversal: the rejected review it moved back.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasOne<\App\Domains\Stock\Models\StockTransfer, $this>
+     */
+    public function reversedTransfer(): HasOne
+    {
+        return $this->hasOne(self::class, 'reversal_transfer_id');
     }
 
     /**
@@ -275,6 +288,9 @@ class StockTransfer extends Model
      */
     public static function generateTransferNumber(?int $organizationId = null): string
     {
-        return SequenceNumber::next(static::class, 'transfer_number', 'ST-'.now()->format('Ymd').'-', $organizationId);
+        // The organization's day, not the server's.
+        $day = OrganizationCalendar::today($organizationId === null ? null : Organization::query()->withoutGlobalScopes()->find($organizationId));
+
+        return SequenceNumber::next(static::class, 'transfer_number', 'ST-'.$day->format('Ymd').'-', $organizationId);
     }
 }

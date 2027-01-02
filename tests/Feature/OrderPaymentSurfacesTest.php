@@ -133,6 +133,23 @@ class OrderPaymentSurfacesTest extends TestCase
         $this->assertSame(0, OrderPayment::count());
     }
 
+    public function test_web_payment_date_outside_its_timestamp_column_is_a_field_error(): void
+    {
+        // paid_at is a TIMESTAMP column: MySQL and MariaDB hold 1970 to
+        // January 2038 and fail the insert for a typed year such as 2205.
+        $order = $this->order();
+
+        $this->actingAs($this->admin)->post(route('orders.payments.store', $order), ['amount' => 5, 'method' => 'card', 'paid_at' => '2205-03-01'])
+            ->assertSessionHasErrors('paid_at');
+        $this->actingAs($this->admin)->post(route('orders.payments.store', $order), ['amount' => 5, 'method' => 'card', 'paid_at' => '1925-03-01'])
+            ->assertSessionHasErrors('paid_at');
+        $this->assertSame(0, OrderPayment::count());
+
+        // The last day the column holds is accepted at any time of day.
+        $this->actingAs($this->admin)->post(route('orders.payments.store', $order), ['amount' => 5, 'method' => 'card', 'paid_at' => '2038-01-18T12:00:00Z'])
+            ->assertSessionHasNoErrors();
+    }
+
     public function test_web_voids_a_payment(): void
     {
         $order = $this->order();
@@ -143,6 +160,16 @@ class OrderPaymentSurfacesTest extends TestCase
 
         $this->assertNotNull($payment->fresh()->voided_at);
         $this->assertSame(PaymentStatus::UNPAID, $order->fresh()->payment_status);
+    }
+
+    public function test_web_void_answers_in_the_users_language(): void
+    {
+        $order = $this->order();
+        $payment = app(OrderPaymentService::class)->record($order, $this->admin, ['amount' => 20, 'method' => 'card']);
+
+        $this->actingAs($this->admin)->withUnencryptedCookie('locale', 'fr')
+            ->post(route('orders.payments.void', [$order, $payment]))
+            ->assertSessionHas('success', 'Paiement annulé.');
     }
 
     public function test_web_void_rejects_a_payment_from_another_order(): void
@@ -446,6 +473,25 @@ class OrderPaymentSurfacesTest extends TestCase
 
         $this->assertSame('45.50', (string) $order->fresh()->amount_paid);
         $this->assertSame('MCP-1', OrderPayment::firstOrFail()->reference);
+    }
+
+    public function test_mcp_payment_date_outside_its_timestamp_column_is_refused(): void
+    {
+        // The same range as the web and REST payment forms: the TIMESTAMP
+        // column holds 1970 to January 2038 on MySQL and MariaDB.
+        $order = $this->order();
+
+        foreach (['2205-03-01', '1925-03-01', '2038-01-19'] as $paidAt) {
+            InventorosServer::actingAs($this->admin)
+                ->tool(RecordPaymentTool::class, ['order_id' => $order->id, 'amount' => 5, 'method' => 'card', 'paid_at' => $paidAt])
+                ->assertHasErrors();
+        }
+        $this->assertSame(0, OrderPayment::count());
+
+        InventorosServer::actingAs($this->admin)
+            ->tool(RecordPaymentTool::class, ['order_id' => $order->id, 'amount' => 5, 'method' => 'card', 'paid_at' => '2038-01-18T12:00:00Z'])
+            ->assertOk();
+        $this->assertSame(1, OrderPayment::count());
     }
 
     public function test_mcp_record_payment_rejects_overpayment_unless_allowed(): void

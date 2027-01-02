@@ -41,10 +41,11 @@ class StockReservationController extends Controller
         $status = $validated['status'] ?? 'active';
 
         $reservations = StockReservation::query()
+            // Archived or not: a finished hold keeps naming what it held.
             ->with([
-                'product:id,name,sku',
-                'variant:id,title,sku',
-                'location:id,name,code',
+                'product' => fn ($query) => $query->withTrashed()->select(['id', 'name', 'sku']),
+                'variant' => fn ($query) => $query->withTrashed()->select(['id', 'title', 'sku']),
+                'location' => fn ($query) => $query->withTrashed()->select(['id', 'name', 'code']),
                 'serial:id,serial_number',
                 'batch:id,batch_number',
             ])
@@ -89,7 +90,10 @@ class StockReservationController extends Controller
                 'search' => $validated['search'] ?? null,
             ],
             'product' => $product?->only(['id', 'name', 'sku']),
-            'owners' => StockReservation::query()->distinct()->orderBy('owner_type')->pluck('owner_type')->values(),
+            // Owners of the holds this user can see, not of every warehouse's.
+            'owners' => StockReservation::query()
+                ->tap(fn (Builder $query) => $this->warehouseAccess->scopeByLocation($query, $request->user(), 'location_id'))
+                ->distinct()->orderBy('owner_type')->pluck('owner_type')->values(),
             'canRelease' => $request->user()->hasPermission(Permission::MANAGE_STOCK),
         ]);
     }
@@ -108,19 +112,22 @@ class StockReservationController extends Controller
 
         $released = $reservations->releaseHold($reservation);
 
-        if ($released > 0) {
-            ActivityLog::create([
-                'organization_id' => $reservation->organization_id,
-                'user_id' => $request->user()->id,
-                'subject_type' => (new StockReservation)->getMorphClass(),
-                'subject_id' => $reservation->id,
-                'action' => 'released',
-                'description' => "Released reservation {$reservation->owner_type}/{$reservation->owner_reference} of {$released} unit(s)",
-                'properties' => ['product_id' => $reservation->product_id, 'quantity' => $released],
-                'ip_address' => $request->ip(),
-                'user_agent' => $request->userAgent(),
-            ]);
+        // Released, consumed or expired meanwhile: nothing was released here.
+        if ($released === 0) {
+            return back()->with('error', __('This reservation is no longer active.'));
         }
+
+        ActivityLog::create([
+            'organization_id' => $reservation->organization_id,
+            'user_id' => $request->user()->id,
+            'subject_type' => (new StockReservation)->getMorphClass(),
+            'subject_id' => $reservation->id,
+            'action' => 'released',
+            'description' => "Released reservation {$reservation->owner_type}/{$reservation->owner_reference} of {$released} unit(s)",
+            'properties' => ['product_id' => $reservation->product_id, 'quantity' => $released],
+            'ip_address' => $request->ip(),
+            'user_agent' => $request->userAgent(),
+        ]);
 
         return back()->with('success', __('Reservation released.'));
     }

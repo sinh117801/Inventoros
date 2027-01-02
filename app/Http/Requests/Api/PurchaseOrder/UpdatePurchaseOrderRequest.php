@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Http\Requests\Api\PurchaseOrder;
 
 use App\Domains\Purchasing\Services\PurchaseOrderExchangeRates;
+use App\Domains\Purchasing\Support\PurchaseOrderCurrencies;
 use App\Http\Requests\Concerns\ValidatesVariantLines;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -16,6 +18,13 @@ use Illuminate\Validation\Rule;
 final class UpdatePurchaseOrderRequest extends FormRequest
 {
     use ValidatesVariantLines;
+
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('currency'))) {
+            $this->merge(['currency' => PurchaseOrderCurrencies::normalise($this->input('currency'))]);
+        }
+    }
 
     /**
      * @return array<string, mixed>
@@ -28,16 +37,22 @@ final class UpdatePurchaseOrderRequest extends FormRequest
             'supplier_id' => ['sometimes', Rule::exists('suppliers', 'id')->where('organization_id', $organizationId)],
             'order_date' => ['sometimes', 'date'],
             'expected_date' => ['nullable', 'date', 'after_or_equal:order_date'],
-            'currency' => ['sometimes', 'string', 'max:3'],
+            // A configured currency, the organization's or the supplier's, in
+            // capitals; an older purchase order keeps the one it was raised in.
+            'currency' => ['sometimes', 'string', PurchaseOrderCurrencies::rule(
+                (int) $organizationId,
+                $this->input('supplier_id', $this->purchaseOrder() instanceof Model ? $this->purchaseOrder()->getAttribute('supplier_id') : null),
+                $this->purchaseOrder() instanceof Model ? [(string) $this->purchaseOrder()->getAttribute('currency')] : [],
+            )],
             'shipping' => ['nullable', 'numeric', 'decimal:0,2', 'min:0'],
             'tax' => ['nullable', 'numeric', 'decimal:0,2', 'min:0'],
             'notes' => ['nullable', 'string'],
             'items' => ['sometimes', 'array', 'min:1', 'max:500'],
-            // parent purchase_order is already org-scoped via route-model binding
-            'items.*.id' => ['nullable', 'exists:purchase_order_items,id'],
-            'items.*.product_id' => ['required_with:items', Rule::exists('products', 'id')->where('organization_id', $organizationId)],
+            // A line of this purchase order; a new line has no id.
+            'items.*.id' => ['nullable', Rule::exists('purchase_order_items', 'id')->where('purchase_order_id', $this->purchaseOrderId())],
+            'items.*.product_id' => ['required_with:items', Rule::exists('products', 'id')->where('organization_id', $organizationId)->whereNull('deleted_at')],
             'items.*.product_variant_id' => ['nullable', 'integer', Rule::exists('product_variants', 'id')->where('organization_id', $organizationId)->whereNull('deleted_at')],
-            'items.*.quantity' => ['required_with:items', 'integer', 'min:1'],
+            'items.*.quantity' => ['required_with:items', 'integer', 'min:1', 'max:2147483647'],
             'items.*.unit_cost' => ['required_with:items', 'numeric', 'decimal:0,2', 'min:0'],
             'items.*.supplier_sku' => ['nullable', 'string', 'max:255'],
             // A line's tax rate in percent: the server computes its tax and
@@ -58,5 +73,19 @@ final class UpdatePurchaseOrderRequest extends FormRequest
     protected function requiresVariantForVariantProducts(): bool
     {
         return false;
+    }
+
+    /** The purchase order in the URL. */
+    private function purchaseOrder(): mixed
+    {
+        return $this->route('purchase_order') ?? $this->route('purchaseOrder');
+    }
+
+    /** The id of the purchase order in the URL. */
+    private function purchaseOrderId(): int
+    {
+        $purchaseOrder = $this->purchaseOrder();
+
+        return $purchaseOrder instanceof Model ? (int) $purchaseOrder->getKey() : (int) $purchaseOrder;
     }
 }

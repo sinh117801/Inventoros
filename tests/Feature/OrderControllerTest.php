@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Domains\Sales\Exceptions\InvalidOrderItemException;
+use App\Domains\Sales\Services\OrderService;
 use App\Models\Auth\Organization;
 use App\Models\Inventory\Product;
 use App\Models\Inventory\ProductCategory;
@@ -592,6 +594,31 @@ class OrderControllerTest extends TestCase
         $response->assertSessionHasErrors(['items.0.product_id']);
     }
 
+    public function test_an_order_cannot_be_placed_for_a_deleted_product(): void
+    {
+        $this->product->delete();
+
+        $this->actingAs($this->admin)
+            ->post(route('orders.store'), [
+                'customer_name' => 'Test Customer',
+                'status' => 'pending',
+                'order_date' => now()->format('Y-m-d'),
+                'items' => [['product_id' => $this->product->id, 'quantity' => 1, 'unit_price' => 99.99]],
+            ])
+            ->assertSessionHasErrors(['items.0.product_id']);
+
+        $this->assertSame(0, Order::count());
+
+        // Surfaces that skip the form's rule get the order-line refusal
+        // they already translate, not a bare exception.
+        $this->expectException(InvalidOrderItemException::class);
+        app(OrderService::class)->create([
+            'customer_name' => 'Test Customer',
+            'status' => 'pending',
+            'items' => [['product_id' => $this->product->id, 'quantity' => 1, 'unit_price' => 99.99]],
+        ], $this->admin);
+    }
+
     public function test_order_creation_validates_quantity(): void
     {
         $response = $this->actingAs($this->admin)
@@ -787,6 +814,26 @@ class OrderControllerTest extends TestCase
             'customer_name' => 'Updated Customer',
             'status' => 'processing',
         ]);
+    }
+
+    public function test_an_order_edit_only_accepts_line_ids_of_that_order(): void
+    {
+        $order = $this->createOrder();
+        $otherLine = $this->createOrder()->items->first();
+
+        $this->actingAs($this->admin)
+            ->put(route('orders.update', $order), [
+                'customer_name' => 'Original Customer',
+                'status' => 'pending',
+                'order_date' => now()->format('Y-m-d'),
+                'items' => [[
+                    'id' => $otherLine->id,
+                    'product_id' => $this->product->id,
+                    'quantity' => 1,
+                    'unit_price' => 99.99,
+                ]],
+            ])
+            ->assertSessionHasErrors('items.0.id');
     }
 
     public function test_cannot_reactivate_a_cancelled_order(): void

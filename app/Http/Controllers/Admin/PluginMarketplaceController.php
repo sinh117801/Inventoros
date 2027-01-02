@@ -60,15 +60,15 @@ class PluginMarketplaceController extends Controller
 
             return [
                 'slug' => $entry['slug'],
-                'name' => (string) ($entry['name'] ?? $entry['slug']),
-                'summary' => (string) ($entry['summary'] ?? ''),
+                'name' => $this->text($entry['name'] ?? null) ?? $entry['slug'],
+                'summary' => $this->text($entry['summary'] ?? null) ?? '',
                 'version' => $version,
                 'requires' => $entry['requires'] ?? null,
                 'author' => $entry['author'] ?? null,
                 // Loaded by the browser as an image: https only, no mixed content.
                 'icon' => $this->safeUrl($entry['icon'] ?? null, httpsOnly: true),
                 'homepage' => $this->safeUrl($entry['homepage'] ?? null),
-                'pricing_type' => (string) ($entry['pricing_type'] ?? 'free'),
+                'pricing_type' => $this->text($entry['pricing_type'] ?? null) ?? 'free',
                 'price' => $entry['price'] ?? null,
                 'billing_interval' => $entry['billing_interval'] ?? null,
                 'is_free' => (bool) ($entry['is_free'] ?? false),
@@ -154,12 +154,17 @@ class PluginMarketplaceController extends Controller
         }
 
         if ($result['activation_error'] !== null) {
-            return back()->with('warning', "{$result['name']} was installed but could not be activated: {$result['activation_error']}");
+            return back()->with('warning', __(':name was installed but could not be activated: :error', [
+                'name' => $result['name'],
+                'error' => $result['activation_error'],
+            ]));
         }
 
+        $replace = ['name' => $result['name'], 'version' => $result['version']];
+
         return back()->with('success', $result['activated']
-            ? "{$result['name']} {$result['version']} was installed and activated."
-            : "{$result['name']} {$result['version']} was installed. Activate it on the Installed tab.");
+            ? __(':name :version was installed and activated.', $replace)
+            : __(':name :version was installed. Activate it on the Installed tab.', $replace));
     }
 
     public function update(Request $request, string $slug): RedirectResponse
@@ -175,10 +180,27 @@ class PluginMarketplaceController extends Controller
         ]);
 
         if ($result['warning'] !== null) {
-            return back()->with('warning', "{$result['name']} was updated to {$result['to']}. {$result['warning']}");
+            return back()->with('warning', __(':name was updated to :version. :warning', [
+                'name' => $result['name'],
+                'version' => $result['to'],
+                'warning' => $result['warning'],
+            ]));
         }
 
-        return back()->with('success', "{$result['name']} was updated from {$result['from']} to {$result['to']}.");
+        return back()->with('success', __(':name was updated from :from to :to.', [
+            'name' => $result['name'],
+            'from' => $result['from'],
+            'to' => $result['to'],
+        ]));
+    }
+
+    /**
+     * A catalog value shown as text; null when it is missing or not text, so
+     * one malformed entry cannot take the page down.
+     */
+    private function text(mixed $value): ?string
+    {
+        return is_string($value) || is_int($value) || is_float($value) ? (string) $value : null;
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Domains\Sales\Models\Customer;
+use App\Domains\Sales\Support\CustomerForm;
 use App\Domains\Stock\Services\WarehouseAccessService;
 use App\Http\Controllers\Api\Concerns\HandlesApiResponses;
 use App\Http\Controllers\Controller;
@@ -34,16 +35,18 @@ class CustomerController extends Controller
     #[QueryParameter('per_page', description: 'Items per page (default: 15, max: 100)', type: 'integer')]
     public function index(Request $request): AnonymousResourceCollection
     {
-        $query = Customer::withCount('orders')
+        // Counts the orders the caller may see, as GET /customers/{id}/orders
+        // lists them: those of their warehouses and those with none.
+        $query = Customer::withCount(['orders' => fn ($orders) => app(WarehouseAccessService::class)->scopeOrders($orders, $request->user())])
             ->forOrganization($request->user()->organization_id)
-            ->when($request->input('search'), fn ($query, $search) => $query->search($search))
+            ->when($this->filter($request, 'search'), fn ($query, $search) => $query->search($search))
             ->when($request->input('is_active') !== null, function ($query) use ($request) {
                 $query->where('is_active', filter_var($request->input('is_active'), FILTER_VALIDATE_BOOLEAN));
             });
 
         $allowedSortColumns = ['created_at', 'updated_at', 'name', 'code', 'email'];
         $sortBy = in_array($request->input('sort_by'), $allowedSortColumns, true) ? $request->input('sort_by') : 'created_at';
-        $sortDir = $request->input('sort_dir') === 'asc' ? 'asc' : 'desc';
+        $sortDir = $this->filter($request, 'sort_dir') === 'asc' ? 'asc' : 'desc';
 
         return CustomerResource::collection($query->orderBy($sortBy, $sortDir)->paginate($this->perPage($request)));
     }
@@ -53,14 +56,14 @@ class CustomerController extends Controller
      */
     public function store(StoreCustomerRequest $request): JsonResponse
     {
-        $validated = \App\Domains\Sales\Support\CustomerForm::payload($request->validated(), $request);
+        $validated = CustomerForm::payload($request->validated(), $request);
         $validated['organization_id'] = $request->user()->organization_id;
         $validated['is_active'] = $validated['is_active'] ?? true;
 
         $customer = Customer::create($validated);
 
         return response()->json([
-            'message' => 'Customer created successfully',
+            'message' => __('Customer created successfully'),
             'data' => new CustomerResource($customer),
         ], 201);
     }
@@ -70,10 +73,10 @@ class CustomerController extends Controller
      */
     public function show(Request $request, Customer $customer): JsonResponse
     {
-        $this->ensureOwned($request, $customer, 'Customer');
+        $this->ensureOwnedOr404($request, $customer, __('Customer not found'));
 
         return response()->json([
-            'data' => new CustomerResource($customer->loadCount('orders')),
+            'data' => new CustomerResource($customer->loadCount(['orders' => fn ($orders) => app(WarehouseAccessService::class)->scopeOrders($orders, $request->user())])),
         ]);
     }
 
@@ -82,12 +85,12 @@ class CustomerController extends Controller
      */
     public function update(UpdateCustomerRequest $request, Customer $customer): JsonResponse
     {
-        $this->ensureOwned($request, $customer, 'Customer');
+        $this->ensureOwnedOr404($request, $customer, __('Customer not found'));
 
-        $customer->update(\App\Domains\Sales\Support\CustomerForm::payload($request->validated(), $request, $customer));
+        $customer->update(CustomerForm::payload($request->validated(), $request, $customer));
 
         return response()->json([
-            'message' => 'Customer updated successfully',
+            'message' => __('Customer updated successfully'),
             'data' => new CustomerResource($customer),
         ]);
     }
@@ -97,11 +100,11 @@ class CustomerController extends Controller
      */
     public function destroy(Request $request, Customer $customer): JsonResponse
     {
-        $this->ensureOwned($request, $customer, 'Customer');
+        $this->ensureOwnedOr404($request, $customer, __('Customer not found'));
 
         if ($customer->orders()->exists()) {
             return response()->json([
-                'message' => 'Cannot delete customer with associated orders.',
+                'message' => __('Cannot delete customer with associated orders.'),
                 'error' => 'has_orders',
             ], 422);
         }
@@ -109,7 +112,7 @@ class CustomerController extends Controller
         $customer->delete();
 
         return response()->json([
-            'message' => 'Customer deleted successfully',
+            'message' => __('Customer deleted successfully'),
         ]);
     }
 
@@ -119,7 +122,7 @@ class CustomerController extends Controller
     #[QueryParameter('per_page', description: 'Items per page (default: 15, max: 100)', type: 'integer')]
     public function orders(Request $request, Customer $customer): AnonymousResourceCollection
     {
-        $this->ensureOwned($request, $customer, 'Customer');
+        $this->ensureOwnedOr404($request, $customer, __('Customer not found'));
 
         // Orders of the caller's warehouses and orders with none, as on
         // GET /orders (WarehouseAccessService::scopeOrders).

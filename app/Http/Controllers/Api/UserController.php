@@ -40,7 +40,7 @@ class UserController extends Controller
     {
         $users = User::with('roles')
             ->forOrganization($request->user()->organization_id)
-            ->when($request->input('search'), function ($query, $search) {
+            ->when($this->filter($request, 'search'), function ($query, $search) {
                 $query->where(function ($q) use ($search) {
                     Search::apply($q, ['name', 'email'], $search);
                 });
@@ -60,7 +60,7 @@ class UserController extends Controller
         $user = $this->users->create($request->user(), $request->validated());
 
         return response()->json([
-            'message' => 'User created successfully',
+            'message' => __('User created successfully'),
             'data' => new UserResource($user->load('roles')),
         ], 201);
     }
@@ -70,7 +70,7 @@ class UserController extends Controller
      */
     public function show(Request $request, User $user): JsonResponse
     {
-        $this->ensureOwned($request, $user, 'User');
+        $this->ensureOwnedOr404($request, $user, __('User not found'));
 
         return response()->json(['data' => new UserResource($user->load('roles'))]);
     }
@@ -82,12 +82,12 @@ class UserController extends Controller
      */
     public function update(UpdateUserRequest $request, User $user): JsonResponse
     {
-        $this->ensureOwned($request, $user, 'User');
+        $this->ensureOwnedOr404($request, $user, __('User not found'));
 
         $updated = $this->users->update($request->user(), $user, $request->validated());
 
         return response()->json([
-            'message' => 'User updated successfully',
+            'message' => __('User updated successfully'),
             'data' => new UserResource($updated->fresh('roles')),
         ]);
     }

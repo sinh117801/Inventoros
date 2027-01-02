@@ -14,6 +14,7 @@ use GraphQL\Error\Error;
 use GraphQL\Type\Definition\ResolveInfo;
 use GraphQL\Type\Definition\Type;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Validation\Rule;
 use Rebing\GraphQL\Support\Facades\GraphQL;
 use Rebing\GraphQL\Support\Mutation;
 
@@ -63,17 +64,17 @@ class CreateProductMutation extends Mutation
             'price' => [
                 'type' => Type::float(),
                 'description' => 'Product base price',
-                'rules' => ['nullable', 'numeric', 'min:0'],
+                'rules' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             ],
             'selling_price' => [
                 'type' => Type::float(),
                 'description' => 'Selling price',
-                'rules' => ['nullable', 'numeric', 'min:0'],
+                'rules' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             ],
             'purchase_price' => [
                 'type' => Type::float(),
                 'description' => 'Purchase/cost price',
-                'rules' => ['nullable', 'numeric', 'min:0'],
+                'rules' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             ],
             'tax_rate' => [
                 'type' => Type::float(),
@@ -151,7 +152,11 @@ class CreateProductMutation extends Mutation
      */
     protected function rules(array $args = []): array
     {
-        return $this->productSupplierRules((int) auth()->user()?->organization_id);
+        $organizationId = (int) auth()->user()?->organization_id;
+
+        // Unique in the organization, as on the web and REST surfaces.
+        return ['sku' => ['required', 'string', 'max:255', Rule::unique('products', 'sku')->where('organization_id', $organizationId)]]
+            + $this->productSupplierRules($organizationId);
     }
 
     public function resolve($root, array $args, $context, ResolveInfo $resolveInfo)

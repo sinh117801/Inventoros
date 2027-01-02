@@ -635,11 +635,12 @@ const fieldError = 'mt-1 text-xs text-status-danger';
 
                 <!-- Notes (Full Width) -->
                 <Card :padded="false" class="lg:col-span-2">
-                    <div class="px-5 pt-5"><h2 class="text-balance text-sm font-semibold text-text-primary">{{ t('common.notes') }}</h2></div>
+                    <div class="px-5 pt-5"><h2 id="notes-heading" class="text-balance text-sm font-semibold text-text-primary">{{ t('common.notes') }}</h2></div>
                     <div class="p-5">
                         <textarea
                             id="notes"
                             v-model="form.notes"
+                            aria-labelledby="notes-heading"
                             rows="3"
                             :class="fieldArea"
                             :placeholder="t('products.create.notesPlaceholder')"
@@ -682,6 +683,8 @@ const fieldError = 'mt-1 text-xs text-status-danger';
                             {{ t('products.quickAddCategory.title') }}
                         </h2>
                         <button
+                            type="button"
+                            :aria-label="t('common.close')"
                             @click="showCategoryModal = false"
                             class="rounded-md p-1.5 text-text-tertiary transition-colors hover:bg-surface-sunken hover:text-text-primary"
                         >
@@ -743,6 +746,8 @@ const fieldError = 'mt-1 text-xs text-status-danger';
                             {{ t('products.quickAddLocation.title') }}
                         </h2>
                         <button
+                            type="button"
+                            :aria-label="t('common.close')"
                             @click="showLocationModal = false"
                             class="rounded-md p-1.5 text-text-tertiary transition-colors hover:bg-surface-sunken hover:text-text-primary"
                         >

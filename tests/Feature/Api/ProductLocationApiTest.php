@@ -181,19 +181,46 @@ class ProductLocationApiTest extends TestCase
             ->assertJsonValidationErrors(['name']);
     }
 
-    public function test_create_location_allows_duplicate_code(): void
+    public function test_a_location_code_already_used_in_the_organization_is_refused(): void
     {
         Sanctum::actingAs($this->admin);
 
-        $this->createLocation(['code' => 'EXISTING']);
+        $existing = $this->createLocation(['code' => 'EXISTING']);
+        $other = $this->createLocation(['code' => 'OTHER']);
 
-        $response = $this->postJson('/api/v1/locations', [
-            'name' => 'New Location',
-            'code' => 'EXISTING',
-        ]);
+        // Scans and imports find a location by its code, as on the web form.
+        $this->postJson('/api/v1/locations', ['name' => 'New Location', 'code' => 'EXISTING'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('code');
 
-        // The API does not enforce unique code validation
-        $response->assertStatus(201);
+        $this->putJson("/api/v1/locations/{$other->id}", ['code' => 'EXISTING'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('code');
+
+        // Keeping its own code, or a code only an archived location had, is fine.
+        $this->putJson("/api/v1/locations/{$existing->id}", ['code' => 'EXISTING', 'name' => 'Renamed'])->assertOk();
+        $other->delete();
+        $this->postJson('/api/v1/locations', ['name' => 'Reuse', 'code' => 'OTHER'])->assertStatus(201);
+        $this->assertSame(1, ProductLocation::where('organization_id', $this->organization->id)->where('code', 'EXISTING')->count());
+    }
+
+    public function test_a_location_sharing_a_legacy_code_can_be_edited_while_keeping_its_code(): void
+    {
+        Sanctum::actingAs($this->admin);
+
+        // Saved before codes were unique over the API.
+        $this->createLocation(['code' => 'A-01']);
+        $twin = $this->createLocation(['code' => 'A-01']);
+
+        // A full-body client resends the code it read back.
+        $this->putJson("/api/v1/locations/{$twin->id}", ['name' => 'Renamed', 'code' => 'A-01', 'capacity' => 10])
+            ->assertOk();
+        $this->assertSame('Renamed', $twin->fresh()->name);
+
+        // Changing to another taken code is still refused.
+        $this->createLocation(['code' => 'B-01']);
+        $this->putJson("/api/v1/locations/{$twin->id}", ['code' => 'B-01'])
+            ->assertStatus(422)->assertJsonValidationErrors('code');
     }
 
     // ==================== SHOW TESTS ====================

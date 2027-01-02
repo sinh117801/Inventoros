@@ -54,7 +54,7 @@ class ProductController extends Controller
                     $q->where('warehouse_id', $warehouseId);
                 });
             })
-            ->when($request->input('search'), function ($query, $search) {
+            ->when($this->filter($request, 'search'), function ($query, $search) {
                 $query->where(function ($q) use ($search) {
                     Search::apply($q, ['name', 'sku', 'barcode'], $search);
 
@@ -77,7 +77,7 @@ class ProductController extends Controller
         // Sorting (allowlist to prevent SQL injection)
         $allowedSortColumns = ListSortColumns::PRODUCTS;
         $sortBy = in_array($request->input('sort_by'), $allowedSortColumns) ? $request->input('sort_by') : 'created_at';
-        $sortDir = strtolower((string) $request->input('sort_dir')) === 'asc' ? 'asc' : 'desc';
+        $sortDir = strtolower((string) $this->filter($request, 'sort_dir')) === 'asc' ? 'asc' : 'desc';
         $query->orderBy($sortBy, $sortDir);
 
         $perPage = $this->perPage($request);
@@ -112,7 +112,7 @@ class ProductController extends Controller
         $product->load(['category', 'location', 'suppliers']);
 
         return response()->json([
-            'message' => 'Product created successfully',
+            'message' => __('Product created successfully'),
             'data' => new ProductResource($product),
         ], 201);
     }
@@ -128,7 +128,7 @@ class ProductController extends Controller
         // Ensure the product belongs to the user's organization
         if ($product->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Product not found',
+                'message' => __('Product not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -151,7 +151,7 @@ class ProductController extends Controller
         // Ensure the product belongs to the user's organization
         if ($product->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Product not found',
+                'message' => __('Product not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -172,7 +172,7 @@ class ProductController extends Controller
         $product->load(['category', 'location', 'suppliers']);
 
         return response()->json([
-            'message' => 'Product updated successfully',
+            'message' => __('Product updated successfully'),
             'data' => new ProductResource($product),
         ]);
     }
@@ -188,7 +188,7 @@ class ProductController extends Controller
         // Ensure the product belongs to the user's organization
         if ($product->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Product not found',
+                'message' => __('Product not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -196,7 +196,7 @@ class ProductController extends Controller
         $product->delete();
 
         return response()->json([
-            'message' => 'Product deleted successfully',
+            'message' => __('Product deleted successfully'),
         ]);
     }
 }

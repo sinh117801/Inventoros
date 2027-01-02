@@ -56,7 +56,7 @@ class WebhookController extends Controller
         $webhook = Webhook::create($validated);
 
         return response()->json([
-            'message' => 'Webhook created successfully',
+            'message' => __('Webhook created successfully'),
             'data' => new WebhookResource($webhook),
             'secret' => $webhook->secret,
         ], 201);
@@ -67,7 +67,7 @@ class WebhookController extends Controller
      */
     public function show(Request $request, Webhook $webhook): JsonResponse
     {
-        $this->ensureOwned($request, $webhook, 'Webhook');
+        $this->ensureOwnedOr404($request, $webhook, __('Webhook not found'));
 
         return response()->json(['data' => new WebhookResource($webhook->loadCount('deliveries'))]);
     }
@@ -77,12 +77,12 @@ class WebhookController extends Controller
      */
     public function update(UpdateWebhookRequest $request, Webhook $webhook): JsonResponse
     {
-        $this->ensureOwned($request, $webhook, 'Webhook');
+        $this->ensureOwnedOr404($request, $webhook, __('Webhook not found'));
 
         $webhook->update($request->validated());
 
         return response()->json([
-            'message' => 'Webhook updated successfully',
+            'message' => __('Webhook updated successfully'),
             'data' => new WebhookResource($webhook),
         ]);
     }
@@ -92,11 +92,11 @@ class WebhookController extends Controller
      */
     public function destroy(Request $request, Webhook $webhook): JsonResponse
     {
-        $this->ensureOwned($request, $webhook, 'Webhook');
+        $this->ensureOwnedOr404($request, $webhook, __('Webhook not found'));
 
         $webhook->delete();
 
-        return response()->json(['message' => 'Webhook deleted successfully']);
+        return response()->json(['message' => __('Webhook deleted successfully')]);
     }
 
     /**
@@ -106,12 +106,12 @@ class WebhookController extends Controller
      */
     public function regenerateSecret(Request $request, Webhook $webhook): JsonResponse
     {
-        $this->ensureOwned($request, $webhook, 'Webhook');
+        $this->ensureOwnedOr404($request, $webhook, __('Webhook not found'));
 
         $secret = $webhook->rotateSecret();
 
         return response()->json([
-            'message' => 'Secret regenerated',
+            'message' => __('Secret regenerated'),
             'data' => new WebhookResource($webhook),
             'secret' => $secret,
         ]);
@@ -124,10 +124,10 @@ class WebhookController extends Controller
     #[QueryParameter('per_page', description: 'Items per page (default: 15, max: 100)', type: 'integer')]
     public function deliveries(Request $request, Webhook $webhook): AnonymousResourceCollection
     {
-        $this->ensureOwned($request, $webhook, 'Webhook');
+        $this->ensureOwnedOr404($request, $webhook, __('Webhook not found'));
 
         $deliveries = $webhook->deliveries()
-            ->when($request->input('status'), fn ($query, $status) => $query->where('status', $status))
+            ->when($this->filterValues($request, 'status'), fn ($query, $statuses) => $query->whereIn('status', $statuses))
             ->latest()
             ->latest('id')
             ->paginate($this->perPage($request));

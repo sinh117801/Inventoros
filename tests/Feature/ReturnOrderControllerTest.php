@@ -274,6 +274,77 @@ class ReturnOrderControllerTest extends TestCase
         $response->assertStatus(200);
     }
 
+    public function test_the_returns_list_sends_only_the_order_number_and_currency(): void
+    {
+        // A returns clerk without view_orders sees which order a return is
+        // for, not the order's customer details or notes.
+        $this->createReturnOrder($this->createOrder(['notes' => 'Staff only']));
+        $clerkRole = Role::create(['name' => 'Returns clerk', 'slug' => 'returns-clerk', 'permissions' => ['manage_returns']]);
+        $clerk = User::create([
+            'name' => 'Clerk', 'email' => 'clerk@test.com', 'password' => bcrypt('password'),
+            'organization_id' => $this->organization->id, 'role' => 'member',
+        ]);
+        $clerk->roles()->attach($clerkRole->id);
+
+        $this->actingAs($clerk)
+            ->get(route('returns.index'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('returns.data.0.order.currency', 'USD')
+                ->has('returns.data.0.order.order_number')
+                ->missing('returns.data.0.order.customer_email')
+                ->missing('returns.data.0.order.customer_address')
+                ->missing('returns.data.0.order.notes'));
+    }
+
+    public function test_the_return_page_sends_only_the_order_number_and_currency(): void
+    {
+        // A returns clerk without view_orders sees which order a return is
+        // for, not the order's customer details, notes or other lines.
+        $returnOrder = $this->createReturnOrder($this->createOrder(['notes' => 'Staff only']));
+        $clerkRole = Role::create(['name' => 'Returns clerk', 'slug' => 'returns-clerk', 'permissions' => ['manage_returns']]);
+        $clerk = User::create([
+            'name' => 'Clerk', 'email' => 'clerk@test.com', 'password' => bcrypt('password'),
+            'organization_id' => $this->organization->id, 'role' => 'member',
+        ]);
+        $clerk->roles()->attach($clerkRole->id);
+
+        $this->actingAs($clerk)
+            ->get(route('returns.show', $returnOrder))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('returnOrder.order.currency', 'USD')
+                ->has('returnOrder.order.order_number')
+                ->missing('returnOrder.order.customer_email')
+                ->missing('returnOrder.order.notes')
+                ->missing('returnOrder.order.items'));
+    }
+
+    public function test_the_return_form_sends_the_orders_lines_but_not_its_customer_details(): void
+    {
+        // A returns clerk without view_orders needs the order's lines to
+        // raise a return, not its customer details or notes.
+        $order = $this->createOrder(['notes' => 'Staff only']);
+        $clerkRole = Role::create(['name' => 'Returns clerk', 'slug' => 'returns-clerk', 'permissions' => ['manage_returns']]);
+        $clerk = User::create([
+            'name' => 'Clerk', 'email' => 'clerk@test.com', 'password' => bcrypt('password'),
+            'organization_id' => $this->organization->id, 'role' => 'member',
+        ]);
+        $clerk->roles()->attach($clerkRole->id);
+
+        $this->actingAs($clerk)
+            ->get(route('returns.create', ['order_id' => $order->id]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('order.id', $order->id)
+                ->where('order.currency', 'USD')
+                ->has('order.order_number')
+                ->has('order.items.0.unit_price')
+                ->missing('order.customer_email')
+                ->missing('order.customer_address')
+                ->missing('order.notes'));
+    }
+
     public function test_view_only_user_cannot_view_returns_list(): void
     {
         $response = $this->actingAs($this->viewOnlyUser)
@@ -473,6 +544,59 @@ class ReturnOrderControllerTest extends TestCase
             'condition' => 'damaged',
             'restock' => false,
         ]);
+    }
+
+    public function test_a_return_names_an_order_and_lines_of_the_users_organization(): void
+    {
+        $otherOrg = Organization::create(['name' => 'Other Organization', 'email' => 'other@org.com']);
+        $otherOrder = $this->createOrder(['organization_id' => $otherOrg->id, 'order_number' => 'ORD-OTHER-001']);
+        $otherLine = $otherOrder->items->first();
+
+        $this->actingAs($this->admin)
+            ->post(route('returns.store'), [
+                'order_id' => $otherOrder->id,
+                'type' => 'return',
+                'reason' => 'Defective product',
+                'items' => [[
+                    'order_item_id' => $otherLine->id,
+                    'product_id' => $otherLine->product_id,
+                    'quantity' => 1,
+                    'condition' => 'damaged',
+                    'restock' => false,
+                ]],
+            ])
+            ->assertSessionHasErrors(['order_id', 'items.0.order_item_id']);
+
+        $this->assertSame(0, ReturnOrder::withoutGlobalScopes()->count());
+    }
+
+    public function test_a_return_names_an_order_that_is_not_deleted_and_lines_of_that_order(): void
+    {
+        $deleted = $this->createOrder();
+        $deleted->delete();
+        $payload = fn (Order $order, int $lineId) => [
+            'order_id' => $order->id,
+            'type' => 'return',
+            'reason' => 'Defective product',
+            'items' => [[
+                'order_item_id' => $lineId,
+                'product_id' => $this->product->id,
+                'quantity' => 1,
+                'condition' => 'damaged',
+                'restock' => false,
+            ]],
+        ];
+
+        $this->actingAs($this->admin)
+            ->post(route('returns.store'), $payload($deleted, $deleted->items->first()->id))
+            ->assertSessionHasErrors('order_id');
+
+        $order = $this->createOrder();
+        $this->actingAs($this->admin)
+            ->post(route('returns.store'), $payload($order, $this->createOrder()->items->first()->id))
+            ->assertSessionHasErrors('items.0.order_item_id');
+
+        $this->assertSame(0, ReturnOrder::withoutGlobalScopes()->count());
     }
 
     public function test_return_binds_the_product_to_the_order_line_not_a_forged_payload(): void
@@ -724,6 +848,20 @@ class ReturnOrderControllerTest extends TestCase
         $returnOrder->refresh();
         $this->assertEquals('approved', $returnOrder->status);
         $this->assertEquals($this->admin->id, $returnOrder->processed_by);
+    }
+
+    public function test_return_actions_answer_in_the_users_language(): void
+    {
+        $order = $this->createOrder();
+        $approved = $this->createReturnOrder($order);
+        $rejected = $this->createReturnOrder($order);
+
+        $this->actingAs($this->admin)->withUnencryptedCookie('locale', 'fr')
+            ->post(route('returns.approve', $approved))
+            ->assertSessionHas('success', 'Retour approuvé.');
+        $this->actingAs($this->admin)->withUnencryptedCookie('locale', 'fr')
+            ->post(route('returns.reject', $rejected), ['notes' => 'Non'])
+            ->assertSessionHas('success', 'Retour refusé.');
     }
 
     public function test_cannot_approve_non_pending_return(): void

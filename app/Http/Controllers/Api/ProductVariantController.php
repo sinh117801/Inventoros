@@ -21,6 +21,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 /**
  * @tags Product Variants
@@ -35,7 +36,7 @@ class ProductVariantController extends Controller
     public function index(Request $request, Product $product): AnonymousResourceCollection|JsonResponse
     {
         if ($product->organization_id !== $request->user()->organization_id) {
-            return response()->json(['message' => 'Product not found', 'error' => 'not_found'], 404);
+            return response()->json(['message' => __('Product not found'), 'error' => 'not_found'], 404);
         }
 
         $variants = $product->variants()
@@ -60,7 +61,7 @@ class ProductVariantController extends Controller
     public function store(StoreProductVariantRequest $request, Product $product): JsonResponse
     {
         if ($product->organization_id !== $request->user()->organization_id) {
-            return response()->json(['message' => 'Product not found', 'error' => 'not_found'], 404);
+            return response()->json(['message' => __('Product not found'), 'error' => 'not_found'], 404);
         }
 
         $validated = $request->validated();
@@ -97,7 +98,7 @@ class ProductVariantController extends Controller
         }
 
         return response()->json([
-            'message' => 'Variant created successfully',
+            'message' => __('Variant created successfully'),
             'data' => new ProductVariantResource($variant),
         ], 201);
     }
@@ -112,11 +113,11 @@ class ProductVariantController extends Controller
     public function show(Request $request, Product $product, ProductVariant $variant): JsonResponse
     {
         if ($product->organization_id !== $request->user()->organization_id) {
-            return response()->json(['message' => 'Product not found', 'error' => 'not_found'], 404);
+            return response()->json(['message' => __('Product not found'), 'error' => 'not_found'], 404);
         }
 
         if ($variant->product_id !== $product->id) {
-            return response()->json(['message' => 'Variant not found', 'error' => 'not_found'], 404);
+            return response()->json(['message' => __('Variant not found'), 'error' => 'not_found'], 404);
         }
 
         return response()->json([
@@ -134,11 +135,11 @@ class ProductVariantController extends Controller
     public function update(UpdateProductVariantRequest $request, Product $product, ProductVariant $variant): JsonResponse
     {
         if ($product->organization_id !== $request->user()->organization_id) {
-            return response()->json(['message' => 'Product not found', 'error' => 'not_found'], 404);
+            return response()->json(['message' => __('Product not found'), 'error' => 'not_found'], 404);
         }
 
         if ($variant->product_id !== $product->id) {
-            return response()->json(['message' => 'Variant not found', 'error' => 'not_found'], 404);
+            return response()->json(['message' => __('Variant not found'), 'error' => 'not_found'], 404);
         }
 
         $validated = $request->validated();
@@ -161,7 +162,7 @@ class ProductVariantController extends Controller
         }
 
         return response()->json([
-            'message' => 'Variant updated successfully',
+            'message' => __('Variant updated successfully'),
             'data' => new ProductVariantResource($variant),
         ]);
     }
@@ -176,11 +177,11 @@ class ProductVariantController extends Controller
     public function destroy(Request $request, Product $product, ProductVariant $variant): JsonResponse
     {
         if ($product->organization_id !== $request->user()->organization_id) {
-            return response()->json(['message' => 'Product not found', 'error' => 'not_found'], 404);
+            return response()->json(['message' => __('Product not found'), 'error' => 'not_found'], 404);
         }
 
         if ($variant->product_id !== $product->id) {
-            return response()->json(['message' => 'Variant not found', 'error' => 'not_found'], 404);
+            return response()->json(['message' => __('Variant not found'), 'error' => 'not_found'], 404);
         }
 
         // A variant with stock or history keeps its row: deleting it would
@@ -206,7 +207,7 @@ class ProductVariantController extends Controller
         });
 
         return response()->json([
-            'message' => 'Variant deleted successfully',
+            'message' => __('Variant deleted successfully'),
         ]);
     }
 
@@ -220,19 +221,19 @@ class ProductVariantController extends Controller
     public function adjustStock(Request $request, Product $product, ProductVariant $variant, ApprovalService $approvals): JsonResponse
     {
         if ($product->organization_id !== $request->user()->organization_id) {
-            return response()->json(['message' => 'Product not found', 'error' => 'not_found'], 404);
+            return response()->json(['message' => __('Product not found'), 'error' => 'not_found'], 404);
         }
 
         if ($variant->product_id !== $product->id) {
-            return response()->json(['message' => 'Variant not found', 'error' => 'not_found'], 404);
+            return response()->json(['message' => __('Variant not found'), 'error' => 'not_found'], 404);
         }
 
         $validated = $request->validate([
-            'quantity' => ['required', 'integer'],
-            'location_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('product_locations', 'id')->where('organization_id', $product->organization_id)->whereNull('deleted_at')],
+            'quantity' => ['required', 'integer', 'not_in:0', 'between:-2147483648,2147483647'],
+            'location_id' => ['nullable', 'integer', Rule::exists('product_locations', 'id')->where('organization_id', $product->organization_id)->whereNull('deleted_at')],
             'type' => ['required', 'string', 'in:increase,decrease,recount,damage,return,received'],
             'reason' => ['nullable', 'string', 'max:255'],
-            'notes' => ['nullable', 'string'],
+            'notes' => ['nullable', 'string', 'max:5000'],
         ]);
 
         $locationId = isset($validated['location_id']) ? (int) $validated['location_id'] : $product->location_id;
@@ -261,7 +262,7 @@ class ProductVariantController extends Controller
 
         if ($adjustment instanceof StockAdjustmentRequest) {
             return response()->json([
-                'message' => 'Stock adjustment submitted for approval; stock changes once it is approved',
+                'message' => __('Stock adjustment submitted for approval; stock changes once it is approved'),
                 'status' => 'pending_approval',
                 'data' => new ProductVariantResource($variant->refresh()),
                 'request' => $approvals->describe(ApprovalService::STOCK_ADJUSTMENT, $adjustment->load(['product', 'variant', 'requester'])),
@@ -271,7 +272,7 @@ class ProductVariantController extends Controller
         $variant->refresh();
 
         return response()->json([
-            'message' => 'Stock adjusted successfully',
+            'message' => __('Stock adjusted successfully'),
             'data' => new ProductVariantResource($variant),
             'adjustment' => [
                 'id' => $adjustment->id,
@@ -291,7 +292,7 @@ class ProductVariantController extends Controller
     public function bulkCreate(Request $request, Product $product): JsonResponse
     {
         if ($product->organization_id !== $request->user()->organization_id) {
-            return response()->json(['message' => 'Product not found', 'error' => 'not_found'], 404);
+            return response()->json(['message' => __('Product not found'), 'error' => 'not_found'], 404);
         }
 
         $validated = $request->validate([
@@ -299,9 +300,9 @@ class ProductVariantController extends Controller
             'variants.*.sku' => ['nullable', 'string', 'max:255'],
             'variants.*.barcode' => ['nullable', 'string', 'max:255'],
             'variants.*.option_values' => ['required', 'array'],
-            'variants.*.price' => ['nullable', 'numeric', 'min:0'],
-            'variants.*.purchase_price' => ['nullable', 'numeric', 'min:0'],
-            'variants.*.stock' => ['nullable', 'integer', 'min:0'],
+            'variants.*.price' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'variants.*.purchase_price' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'variants.*.stock' => ['nullable', 'integer', 'min:0', 'max:2147483647'],
             'variants.*.is_active' => ['nullable', 'boolean'],
         ]);
 

@@ -555,16 +555,28 @@ class ProductController extends Controller
             abort(403, 'Unauthorized action.');
         }
 
-        $newProduct = $product->replicate(['id', 'created_at', 'updated_at', 'deleted_at']);
-        $newProduct->name = $product->name.' (Copy)';
-        $newProduct->stock = 0;
+        // The copy keeps the original's location: as on create, a
+        // warehouse-restricted user may only place it in their warehouses.
+        if ($product->location_id !== null) {
+            app(WarehouseAccessService::class)->authorizeLocation($request->user(), (int) $product->location_id);
+        }
 
-        // Generate a unique SKU
-        $baseSku = $product->sku.'-COPY';
-        $sku = $baseSku;
+        $newProduct = $product->replicate(['id', 'created_at', 'updated_at', 'deleted_at']);
+        // name is varchar(255): shorten the original so the suffix fits.
+        $newProduct->name = mb_substr((string) $product->name, 0, 255 - mb_strlen(' (Copy)')).' (Copy)';
+        $newProduct->stock = 0;
+        // A scan finds one product per barcode, so the copy starts without one.
+        $newProduct->barcode = null;
+        $newProduct->barcode_type = null;
+
+        // Generate a unique SKU. Deleted products keep theirs: the
+        // (organization, sku) unique index still counts them. The original
+        // is shortened when the suffix would not fit the 255-character column.
+        $copySku = fn (string $suffix) => mb_substr((string) $product->sku, 0, 255 - mb_strlen($suffix)).$suffix;
+        $sku = $copySku('-COPY');
         $counter = 1;
-        while (Product::where('sku', $sku)->exists()) {
-            $sku = $baseSku.'-'.$counter;
+        while (Product::withTrashed()->where('organization_id', $product->organization_id)->where('sku', $sku)->exists()) {
+            $sku = $copySku('-COPY-'.$counter);
             $counter++;
         }
         $newProduct->sku = $sku;

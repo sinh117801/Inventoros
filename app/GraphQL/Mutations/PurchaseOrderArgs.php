@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\GraphQL\Mutations;
 
 use App\Domains\Purchasing\Services\PurchaseOrderExchangeRates;
+use App\Domains\Purchasing\Support\PurchaseOrderCurrencies;
 use Illuminate\Validation\Rule;
 
 /**
@@ -17,7 +18,7 @@ final class PurchaseOrderArgs
     /**
      * @return array<string, array<int, mixed>>
      */
-    public static function rules(int $organizationId, bool $creating): array
+    public static function rules(int $organizationId, bool $creating, mixed $supplierId = null, ?string $currentCurrency = null): array
     {
         $required = $creating ? 'required' : 'sometimes';
 
@@ -25,7 +26,10 @@ final class PurchaseOrderArgs
             'supplier_id' => [$required, 'integer', Rule::exists('suppliers', 'id')->where('organization_id', $organizationId)],
             'order_date' => [$required, 'date'],
             'expected_date' => ['nullable', 'date'],
-            'currency' => [$required, 'string', 'max:3'],
+            // A configured currency, the organization's or the supplier's (an
+            // older purchase order keeps its own), in any capitals; resolvers
+            // store it upper-cased.
+            'currency' => [$required, 'string', PurchaseOrderCurrencies::rule($organizationId, $supplierId, [$currentCurrency])],
             'shipping' => ['nullable', 'numeric', 'decimal:0,2', 'min:0'],
             'tax' => ['nullable', 'numeric', 'decimal:0,2', 'min:0'],
             'notes' => ['nullable', 'string', 'max:5000'],

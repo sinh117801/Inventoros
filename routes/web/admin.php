@@ -74,13 +74,15 @@ Route::prefix('plugins')->name('plugins.')->middleware('permission:view_plugins'
     Route::middleware(['permission:manage_plugins', EnsurePluginAdministrator::class])->group(function () {
         Route::post('/upload', [PluginController::class, 'upload'])->middleware(EnsurePluginAdministrator::CODE)->name('upload');
 
+        // A plain throttle:N,1 counts every such route of the user together,
+        // so these have their own counter (the third argument).
         Route::prefix('marketplace')->name('marketplace')->group(function () {
-            Route::post('/connect', [PluginMarketplaceController::class, 'connect'])->middleware('throttle:10,1')->name('.connect');
+            Route::post('/connect', [PluginMarketplaceController::class, 'connect'])->middleware('throttle:10,1,marketplace')->name('.connect');
             Route::delete('/connect', [PluginMarketplaceController::class, 'disconnect'])->name('.disconnect');
             Route::post('/{slug}/install', [PluginMarketplaceController::class, 'install'])
-                ->where('slug', '[A-Za-z0-9][A-Za-z0-9_-]*')->middleware([EnsurePluginAdministrator::CODE, 'throttle:10,1'])->name('.install');
+                ->where('slug', '[A-Za-z0-9][A-Za-z0-9_-]*')->middleware([EnsurePluginAdministrator::CODE, 'throttle:10,1,marketplace'])->name('.install');
             Route::post('/{slug}/update', [PluginMarketplaceController::class, 'update'])
-                ->where('slug', '[A-Za-z0-9][A-Za-z0-9_-]*')->middleware([EnsurePluginAdministrator::CODE, 'throttle:10,1'])->name('.update');
+                ->where('slug', '[A-Za-z0-9][A-Za-z0-9_-]*')->middleware([EnsurePluginAdministrator::CODE, 'throttle:10,1,marketplace'])->name('.update');
         });
 
         Route::post('/{plugin}/activate', [PluginController::class, 'activate'])->middleware(EnsurePluginAdministrator::CODE)->name('activate');
@@ -98,7 +100,7 @@ Route::prefix('settings')->name('settings.')->group(function () {
     Route::get('/', [SettingsController::class, 'hub'])->name('index');
 
     Route::get('/storage', [StorageSettingsController::class, 'index'])->name('storage.index');
-    Route::post('/storage/check', [StorageSettingsController::class, 'check'])->middleware('throttle:6,1')->name('storage.check');
+    Route::post('/storage/check', [StorageSettingsController::class, 'check'])->middleware('throttle:6,1,storage-check')->name('storage.check');
 
     // Failed queue jobs of the whole installation, so gated like updates.
     Route::prefix('failed-jobs')->name('failed-jobs.')->middleware(['permission:manage_organization', EnsureUpdateAdministrator::class])->group(function () {
@@ -150,7 +152,7 @@ Route::prefix('settings')->name('settings.')->group(function () {
     Route::prefix('exchange-rates')->name('exchange-rates.')->middleware('permission:manage_exchange_rates')->group(function () {
         Route::get('/', [ExchangeRateSettingsController::class, 'index'])->name('index');
         Route::patch('/', [ExchangeRateSettingsController::class, 'update'])->name('update');
-        Route::post('/sync', [ExchangeRateSettingsController::class, 'sync'])->middleware('throttle:6,1')->name('sync');
+        Route::post('/sync', [ExchangeRateSettingsController::class, 'sync'])->middleware('throttle:6,1,exchange-rate-sync')->name('sync');
         Route::post('/rates', [ExchangeRateSettingsController::class, 'storeRate'])->name('rates.store');
         Route::delete('/rates/{rate}', [ExchangeRateSettingsController::class, 'destroyRate'])->whereNumber('rate')->name('rates.destroy');
     });
@@ -159,7 +161,7 @@ Route::prefix('settings')->name('settings.')->group(function () {
     Route::middleware('permission:manage_organization')->group(function () {
         Route::get('/email', [SettingsController::class, 'email'])->name('email.index');
         Route::post('/email', [SettingsController::class, 'updateEmail'])->name('email.update');
-        Route::post('/email/test', [SettingsController::class, 'testEmail'])->middleware('throttle:6,1')->name('email.test');
+        Route::post('/email/test', [SettingsController::class, 'testEmail'])->middleware('throttle:6,1,email-test')->name('email.test');
 
         // Shipping (EasyPost credentials, ship-from defaults)
         Route::get('/shipping', [ShippingSettingsController::class, 'index'])->name('shipping.index');

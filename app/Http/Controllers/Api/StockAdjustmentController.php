@@ -65,7 +65,7 @@ class StockAdjustmentController extends Controller
         // Sorting (allowlist to prevent SQL injection)
         $allowedSortColumns = ListSortColumns::STOCK_ADJUSTMENTS;
         $sortBy = in_array($request->input('sort_by'), $allowedSortColumns) ? $request->input('sort_by') : 'created_at';
-        $sortDir = strtolower((string) $request->input('sort_dir')) === 'asc' ? 'asc' : 'desc';
+        $sortDir = strtolower((string) $this->filter($request, 'sort_dir')) === 'asc' ? 'asc' : 'desc';
         $query->orderBy($sortBy, $sortDir);
 
         $perPage = $this->perPage($request);
@@ -92,7 +92,7 @@ class StockAdjustmentController extends Controller
 
         if (! $product) {
             return response()->json([
-                'message' => 'Product not found',
+                'message' => __('Product not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -134,7 +134,7 @@ class StockAdjustmentController extends Controller
 
         if ($adjustment instanceof StockAdjustmentRequest) {
             return response()->json([
-                'message' => 'Stock adjustment submitted for approval; stock changes once it is approved',
+                'message' => __('Stock adjustment submitted for approval; stock changes once it is approved'),
                 'status' => 'pending_approval',
                 'data' => $approvals->describe(ApprovalService::STOCK_ADJUSTMENT, $adjustment->load(['product', 'variant', 'requester'])),
             ], 202);
@@ -143,7 +143,7 @@ class StockAdjustmentController extends Controller
         $adjustment->load(['product', 'user']);
 
         return response()->json([
-            'message' => 'Stock adjustment created successfully',
+            'message' => __('Stock adjustment created successfully'),
             'data' => new StockAdjustmentResource($adjustment),
         ], 201);
     }
@@ -158,7 +158,7 @@ class StockAdjustmentController extends Controller
     {
         if ($stockAdjustment->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Stock adjustment not found',
+                'message' => __('Stock adjustment not found'),
                 'error' => 'not_found',
             ], 404);
         }

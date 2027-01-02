@@ -234,6 +234,25 @@ class ReportBuilderFilterTest extends TestCase
         $this->assertSame(['None', 'One'], $this->report('suppliers', ['name', 'products_count'], [$this->filter('products_count', 'lt', '2')], ['field' => 'name', 'direction' => 'asc']));
     }
 
+    public function test_a_suppliers_product_count_leaves_out_deleted_products(): void
+    {
+        $supplier = Supplier::create(['organization_id' => $this->org->id, 'name' => 'S', 'is_active' => true]);
+        foreach ([false, true] as $deleted) {
+            $product = $this->makeProduct($this->org);
+            DB::table('product_supplier')->insert([
+                'product_id' => $product->id, 'supplier_id' => $supplier->id,
+                'cost_price' => 1, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            if ($deleted) {
+                $product->delete();
+            }
+        }
+
+        // The same count as the supplier's own page.
+        $this->assertSame(1, $supplier->products()->count());
+        $this->assertSame([1], array_map('intval', $this->report('suppliers', ['products_count'])));
+    }
+
     public function test_a_saved_report_sorted_by_an_unselected_count_opens(): void
     {
         $this->withoutVite();
@@ -295,6 +314,35 @@ class ReportBuilderFilterTest extends TestCase
         ])->assertOk()->assertJsonPath('total', 1);
     }
 
+    public function test_a_preview_without_a_known_column_answers_in_the_users_language(): void
+    {
+        $this->admin->update(['notification_preferences' => ['preferences' => ['language' => 'de']]]);
+
+        $this->actingAs($this->admin)->postJson(route('reports.builder.preview'), [
+            'data_source' => 'orders', 'columns' => ['no_such_column'],
+        ])->assertStatus(422)->assertJsonPath('error', 'Keine gültigen Spalten ausgewählt.');
+    }
+
+    public function test_the_number_of_filters_and_columns_is_bounded(): void
+    {
+        $filters = array_fill(0, 51, ['field' => 'order_number', 'operator' => 'contains', 'value' => 'A']);
+        $columns = array_fill(0, 101, 'order_number');
+
+        $this->actingAs($this->admin)->postJson(route('reports.builder.preview'), [
+            'data_source' => 'orders', 'columns' => ['order_number'], 'filters' => $filters,
+        ])->assertStatus(422)->assertJsonValidationErrors('filters');
+        $this->actingAs($this->admin)->postJson(route('reports.builder.preview'), [
+            'data_source' => 'orders', 'columns' => $columns,
+        ])->assertStatus(422)->assertJsonValidationErrors('columns');
+        $this->actingAs($this->admin)->post(route('reports.builder.store'), [
+            'name' => 'Many', 'data_source' => 'orders', 'columns' => ['order_number'], 'filters' => $filters,
+        ])->assertSessionHasErrors('filters');
+
+        $this->actingAs($this->admin)->postJson(route('reports.builder.preview'), [
+            'data_source' => 'orders', 'columns' => ['order_number'], 'filters' => array_slice($filters, 0, 50),
+        ])->assertOk();
+    }
+
     public function test_a_value_of_the_wrong_kind_is_left_out(): void
     {
         $this->order('A', '2026-11-10 10:00:00');
@@ -315,6 +363,19 @@ class ReportBuilderFilterTest extends TestCase
         $this->assertSame(['FEW'], $this->report('products', ['sku'], [$this->filter('stock', 'lt', '9.5')]));
         $this->assertSame([], $this->report('products', ['sku'], [$this->filter('stock', 'gt', '99999999999999999999')]));
         $this->assertSame([], $this->report('products', ['sku'], [$this->filter('stock', 'gt', '1e999')]));
+    }
+
+    public function test_text_filters_match_percent_and_underscore_literally(): void
+    {
+        $this->makeProduct($this->org, ['sku' => 'A_B-1', 'name' => '50% off']);
+        $this->makeProduct($this->org, ['sku' => 'AXB-1', 'name' => '500 off']);
+
+        $sorted = ['field' => 'sku', 'direction' => 'asc'];
+        $this->assertSame(['A_B-1'], $this->report('products', ['sku'], [$this->filter('sku', 'contains', '_B')], $sorted));
+        $this->assertSame(['A_B-1'], $this->report('products', ['sku'], [$this->filter('sku', 'starts_with', 'A_')], $sorted));
+        $this->assertSame(['A_B-1'], $this->report('products', ['sku'], [$this->filter('name', 'contains', '0%')], $sorted));
+        $this->assertSame(['A_B-1'], $this->report('products', ['sku'], [$this->filter('name', 'ends_with', '% off')], $sorted));
+        $this->assertEqualsCanonicalizing(['A_B-1', 'AXB-1'], $this->report('products', ['sku'], [$this->filter('sku', 'ends_with', 'b-1')]));
     }
 
     public function test_a_sort_without_a_direction_is_ascending(): void

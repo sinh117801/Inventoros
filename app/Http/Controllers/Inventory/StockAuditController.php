@@ -83,6 +83,13 @@ class StockAuditController extends Controller
      */
     public function index(Request $request): Response
     {
+        // Each filter is a single value: a list is a field error.
+        $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+            'status' => ['nullable', 'string', 'max:50'],
+            'audit_type' => ['nullable', 'string', 'max:50'],
+        ]);
+
         $organizationId = $request->user()->organization_id;
 
         $query = StockAudit::with(['warehouseLocation', 'warehouse', 'creator:id,name'])
@@ -258,9 +265,10 @@ class StockAuditController extends Controller
 
         $organizationId = $request->user()->organization_id;
 
-        // Verify location belongs to organization if provided
+        // Verify location belongs to organization if provided (the request
+        // lets an archived location through only as the draft's own).
         if (! empty($validated['warehouse_location_id'])) {
-            ProductLocation::where('id', $validated['warehouse_location_id'])
+            ProductLocation::withTrashed()->where('id', $validated['warehouse_location_id'])
                 ->forOrganization($organizationId)
                 ->firstOrFail();
         }
@@ -288,7 +296,7 @@ class StockAuditController extends Controller
      * @param  StockAudit  $stockAudit  The stock audit to delete
      * @return RedirectResponse
      */
-    public function destroy(Request $request, StockAudit $stockAudit)
+    public function destroy(Request $request, StockAudit $stockAudit, StockAuditService $audits)
     {
         if ($stockAudit->organization_id !== $request->user()->organization_id) {
             abort(403, 'Unauthorized action.');
@@ -301,7 +309,12 @@ class StockAuditController extends Controller
                 ->with('error', __('Only draft audits can be deleted.'));
         }
 
-        $stockAudit->delete();
+        try {
+            $audits->deleteDraft($stockAudit, $request->user());
+        } catch (InvalidStateException) {
+            return redirect()->route('stock-audits.show', $stockAudit)
+                ->with('error', __('Only draft audits can be deleted.'));
+        }
 
         return redirect()->route('stock-audits.index')
             ->with('success', __('Stock audit deleted successfully.'));
@@ -384,7 +397,7 @@ class StockAuditController extends Controller
         }
 
         $validated = $request->validate([
-            'counted_quantity' => 'required|integer|min:0',
+            'counted_quantity' => 'required|integer|min:0|max:2147483647',
             'notes' => 'nullable|string|max:500',
             'expected_revision' => ['sometimes', 'string', 'regex:/\A[a-f0-9]{64}\z/'],
         ]);

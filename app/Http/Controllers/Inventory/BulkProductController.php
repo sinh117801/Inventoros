@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Inventory;
 
 use App\Domains\Catalog\Models\Product;
+use App\Domains\Currency\Support\Money;
 use App\Http\Controllers\Controller;
 use App\Support\SpreadsheetSafety;
 use Illuminate\Http\RedirectResponse;
@@ -21,6 +22,9 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class BulkProductController extends Controller
 {
+    /** The largest price the decimal(10, 2) price column holds. */
+    private const MAX_PRICE = '99999999.99';
+
     /**
      * Bulk delete selected products.
      *
@@ -45,7 +49,7 @@ class BulkProductController extends Controller
         DB::transaction(fn () => $products->each->delete());
 
         return redirect()->route('products.index')
-            ->with('success', "{$count} product(s) deleted successfully.");
+            ->with('success', __(':count product(s) deleted successfully.', ['count' => $count]));
     }
 
     /**
@@ -75,7 +79,7 @@ class BulkProductController extends Controller
         DB::transaction(fn () => $products->each->update(['category_id' => $validated['category_id']]));
 
         return redirect()->route('products.index')
-            ->with('success', "{$count} product(s) category updated successfully.");
+            ->with('success', __(':count product(s) category updated successfully.', ['count' => $count]));
     }
 
     /**
@@ -91,7 +95,8 @@ class BulkProductController extends Controller
             'ids' => 'required|array|min:1',
             'ids.*' => 'integer|exists:products,id',
             'type' => 'required|in:percentage,fixed',
-            'value' => 'required|numeric',
+            // A plain decimal: the exact money math takes no exponent form.
+            'value' => 'required|numeric|decimal:0,4',
         ]);
 
         $organizationId = $request->user()->organization_id;
@@ -100,24 +105,39 @@ class BulkProductController extends Controller
             ->whereIn('id', $validated['ids'])
             ->get();
 
-        DB::transaction(function () use ($products, $validated) {
+        $newPrices = [];
+        foreach ($products as $product) {
+            // Exact decimal math, rounded half up to the cent: float math
+            // stores 0.115 just below the half and rounds it down. The new
+            // price is rounded once, so decreases round the same way.
+            $currentPrice = (string) $product->price;
+
+            $newPrice = $validated['type'] === 'percentage'
+                ? Money::multiply($currentPrice, bcadd('1', bcdiv((string) $validated['value'], '100', 8), 8))
+                : Money::add($currentPrice, (string) $validated['value']);
+
+            // The price column is decimal(10, 2): refuse the whole change
+            // rather than fail part way with a database error.
+            if (Money::compare($newPrice, self::MAX_PRICE) > 0) {
+                return redirect()->back()->withErrors(['value' => __('The new price of :name would be above :max. No prices were changed.', [
+                    'name' => $product->name,
+                    'max' => number_format((float) self::MAX_PRICE, 2),
+                ])]);
+            }
+
+            // Ensure price does not go below zero
+            $newPrices[$product->id] = Money::isNegative($newPrice) ? '0.00' : $newPrice;
+        }
+
+        DB::transaction(function () use ($products, $newPrices) {
             foreach ($products as $product) {
-                $currentPrice = (float) $product->price;
-
-                if ($validated['type'] === 'percentage') {
-                    $newPrice = $currentPrice * (1 + ($validated['value'] / 100));
-                } else {
-                    $newPrice = $currentPrice + $validated['value'];
-                }
-
-                // Ensure price does not go below zero
-                $product->price = max(0, round($newPrice, 2));
+                $product->price = $newPrices[$product->id];
                 $product->save();
             }
         });
 
         return redirect()->route('products.index')
-            ->with('success', "{$products->count()} product(s) price updated successfully.");
+            ->with('success', __(':count product(s) price updated successfully.', ['count' => $products->count()]));
     }
 
     /**

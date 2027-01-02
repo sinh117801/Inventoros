@@ -36,7 +36,9 @@ class ReturnOrderController extends Controller
     {
         $organizationId = $request->user()->organization_id;
 
-        $returns = ReturnOrder::with(['order', 'items', 'processor:id,name'])
+        // The list shows which order a return is for: its number and
+        // currency, not the order's customer details (view_orders data).
+        $returns = ReturnOrder::with(['order:id,order_number,currency', 'items', 'processor:id,name'])
             ->forOrganization($organizationId)
             ->tap(fn ($q) => app(ReturnOrderService::class)->scopeForUser($q, $request->user()))
             ->when($request->input('search'), function ($query, $search) {
@@ -83,9 +85,15 @@ class ReturnOrderController extends Controller
         $order = Order::with(['items.product', 'items.variant'])
             ->forOrganization($organizationId)
             ->findOrFail($request->input('order_id'));
+        // The order picker leaves out orders of other warehouses; opening
+        // one by id must not show its lines either.
+        app(ReturnOrderService::class)->authorizeOrder($order, $request->user());
         PaymentVisibility::hideOnOrders($request->user(), $order);
         ProductVisibility::narrowModels($request->user(), $order->items->pluck('product'));
         ProductVisibility::narrowModels($request->user(), $order->items->pluck('variant'));
+        // The form works from the order's lines: its customer details and
+        // notes are view_orders data.
+        $order->setVisible(['id', 'order_number', 'currency', 'items']);
 
         $returns = app(ReturnOrderService::class);
         $returnedQuantities = $returns->returnedQuantities($order);
@@ -153,12 +161,12 @@ class ReturnOrderController extends Controller
 
         app(ReturnOrderService::class)->authorizeView($returnOrder, auth()->user());
 
-        $returnOrder->load(['order.items.product', 'items.product', 'items.variant', 'items.orderItem', 'processor:id,name']);
+        // Of the order, the page shows its number and currency: its customer
+        // details and other lines are view_orders data.
+        $returnOrder->load(['order:id,order_number,currency', 'items.product', 'items.variant', 'items.orderItem', 'processor:id,name']);
         // Without view_products, the products and variants are named only.
         ProductVisibility::narrowModels(request()->user(), $returnOrder->items->pluck('product'));
         ProductVisibility::narrowModels(request()->user(), $returnOrder->items->pluck('variant'));
-        ProductVisibility::narrowModels(request()->user(), $returnOrder->order?->items->pluck('product'));
-        PaymentVisibility::hideOnOrders(auth()->user(), $returnOrder->order);
 
         return Inertia::render('Returns/Show', [
             'pluginComponents' => plugin_slots('returns.show', ['header', 'actions', 'footer']),
@@ -176,7 +184,7 @@ class ReturnOrderController extends Controller
 
         return $this->transition(
             fn () => $returns->updateLines($returnOrder, $request->user(), $request->validated()['items']),
-            'Return lines updated.',
+            __('Return lines updated.'),
         );
     }
 
@@ -187,7 +195,7 @@ class ReturnOrderController extends Controller
     {
         $this->authorizeReturn($returnOrder);
 
-        return $this->transition(fn () => $returns->approve($returnOrder, auth()->user()), 'Return approved successfully.');
+        return $this->transition(fn () => $returns->approve($returnOrder, auth()->user()), __('Return approved successfully.'));
     }
 
     /**
@@ -198,7 +206,7 @@ class ReturnOrderController extends Controller
     {
         $this->authorizeReturn($returnOrder);
 
-        return $this->transition(fn () => $returns->receive($returnOrder, auth()->user()), 'Return received and inventory updated.');
+        return $this->transition(fn () => $returns->receive($returnOrder, auth()->user()), __('Return received and inventory updated.'));
     }
 
     /**
@@ -208,7 +216,7 @@ class ReturnOrderController extends Controller
     {
         $this->authorizeReturn($returnOrder);
 
-        return $this->transition(fn () => $returns->complete($returnOrder, auth()->user()), 'Return completed successfully.');
+        return $this->transition(fn () => $returns->complete($returnOrder, auth()->user()), __('Return completed successfully.'));
     }
 
     /**
@@ -220,7 +228,7 @@ class ReturnOrderController extends Controller
 
         $notes = $request->validated()['notes'] ?? null;
 
-        return $this->transition(fn () => $returns->reject($returnOrder, $request->user(), $notes), 'Return rejected.');
+        return $this->transition(fn () => $returns->reject($returnOrder, $request->user(), $notes), __('Return rejected.'));
     }
 
     private function authorizeReturn(ReturnOrder $returnOrder): void

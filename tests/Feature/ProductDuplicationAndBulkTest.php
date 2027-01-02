@@ -214,6 +214,68 @@ class ProductDuplicationAndBulkTest extends TestCase
         $this->assertStringContainsString('COPY', $copy->sku);
     }
 
+    public function test_duplicate_skips_a_sku_held_by_a_deleted_product(): void
+    {
+        $product = $this->createProduct(['sku' => 'ORIG-SKU-002']);
+        // A deleted copy still holds its SKU: the unique index counts it.
+        $this->createProduct(['sku' => 'ORIG-SKU-002-COPY', 'name' => 'Old copy'])->delete();
+
+        $this->actingAs($this->admin)
+            ->post(route('products.duplicate', $product))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $copy = Product::where('name', 'Test Product (Copy)')->first();
+        $this->assertNotNull($copy);
+        $this->assertSame('ORIG-SKU-002-COPY-1', $copy->sku);
+    }
+
+    public function test_duplicated_product_does_not_share_the_original_barcode(): void
+    {
+        // A scan finds one product per barcode (the oldest), so a copy that
+        // kept the barcode could never be scanned.
+        $product = $this->createProduct(['sku' => 'BC-1', 'barcode' => '4006381333931', 'barcode_type' => 'ean13']);
+
+        $this->actingAs($this->admin)
+            ->post(route('products.duplicate', $product))
+            ->assertSessionHas('success');
+
+        $copy = Product::where('sku', 'BC-1-COPY')->firstOrFail();
+        $this->assertNull($copy->barcode);
+        $this->assertNull($copy->barcode_type);
+        $this->assertSame('4006381333931', $product->fresh()->barcode);
+    }
+
+    public function test_duplicate_of_a_product_with_a_long_sku_fits_the_sku_column(): void
+    {
+        // sku is varchar(255): MySQL and PostgreSQL refuse a longer copy SKU.
+        $long = str_repeat('A', 253);
+        $product = $this->createProduct(['sku' => $long]);
+        $this->createProduct(['sku' => str_repeat('A', 250).'-COPY', 'name' => 'Earlier copy']);
+
+        $this->actingAs($this->admin)
+            ->post(route('products.duplicate', $product))
+            ->assertSessionHas('success');
+
+        $copy = Product::where('name', 'Test Product (Copy)')->firstOrFail();
+        $this->assertSame(str_repeat('A', 248).'-COPY-1', $copy->sku);
+        $this->assertSame(255, mb_strlen($copy->sku));
+    }
+
+    public function test_duplicate_of_a_product_with_a_long_name_fits_the_name_column(): void
+    {
+        // name is varchar(255) and the form allows 255 characters.
+        $product = $this->createProduct(['name' => str_repeat('N', 255)]);
+
+        $this->actingAs($this->admin)
+            ->post(route('products.duplicate', $product))
+            ->assertSessionHas('success');
+
+        $copy = Product::where('sku', $product->sku.'-COPY')->firstOrFail();
+        $this->assertSame(str_repeat('N', 248).' (Copy)', $copy->name);
+        $this->assertSame(255, mb_strlen($copy->name));
+    }
+
     public function test_duplicated_product_has_zero_stock(): void
     {
         $product = $this->createProduct(['stock' => 500]);
@@ -448,6 +510,102 @@ class ProductDuplicationAndBulkTest extends TestCase
 
         $product->refresh();
         $this->assertEquals(0.00, (float) $product->price);
+    }
+
+    public function test_bulk_price_percentage_rounds_half_cents_up(): void
+    {
+        // 0.10 + 15% = 0.115 and 0.70 + 15% = 0.805: both sit on a half cent,
+        // which binary floats store just below the half.
+        $first = $this->createProduct(['name' => 'Washer', 'price' => 0.10]);
+        $second = $this->createProduct(['name' => 'Nut', 'price' => 0.70]);
+
+        $this->actingAs($this->admin)
+            ->post(route('products.bulk.update-price'), [
+                'ids' => [$first->id, $second->id],
+                'type' => 'percentage',
+                'value' => 15,
+            ])
+            ->assertSessionHas('success');
+
+        $this->assertSame('0.12', $first->fresh()->price);
+        $this->assertSame('0.81', $second->fresh()->price);
+
+        // The exact math takes plain decimals only: an exponent is a field error.
+        $this->actingAs($this->admin)
+            ->post(route('products.bulk.update-price'), [
+                'ids' => [$first->id],
+                'type' => 'fixed',
+                'value' => '1e1',
+            ])
+            ->assertSessionHasErrors('value');
+        $this->assertSame('0.12', $first->fresh()->price);
+    }
+
+    public function test_bulk_price_percentage_decrease_rounds_half_cents_up(): void
+    {
+        // 0.10 - 15% = 0.085 and 1.00 - 0.5% = 0.995: the new price is
+        // rounded once, so a half cent goes up on a decrease too.
+        $first = $this->createProduct(['name' => 'Washer', 'price' => 0.10]);
+        $second = $this->createProduct(['name' => 'Nut', 'sku' => 'NUT-1', 'price' => 1.00]);
+
+        $this->actingAs($this->admin)
+            ->post(route('products.bulk.update-price'), [
+                'ids' => [$first->id],
+                'type' => 'percentage',
+                'value' => -15,
+            ])
+            ->assertSessionHas('success');
+
+        $this->actingAs($this->admin)
+            ->post(route('products.bulk.update-price'), [
+                'ids' => [$second->id],
+                'type' => 'percentage',
+                'value' => -0.5,
+            ])
+            ->assertSessionHas('success');
+
+        $this->assertSame('0.09', $first->fresh()->price);
+        $this->assertSame('1.00', $second->fresh()->price);
+    }
+
+    public function test_bulk_price_change_past_the_largest_price_changes_nothing(): void
+    {
+        // price is decimal(10, 2): MySQL and PostgreSQL refuse 109,999,989.00.
+        $cheap = $this->createProduct(['name' => 'Cheap', 'price' => 10.00]);
+        $dear = $this->createProduct(['name' => 'Dear', 'sku' => 'DEAR-1', 'price' => 99999990.00]);
+
+        $this->actingAs($this->admin)
+            ->from(route('products.index'))
+            ->post(route('products.bulk.update-price'), [
+                'ids' => [$cheap->id, $dear->id],
+                'type' => 'percentage',
+                'value' => 10,
+            ])
+            ->assertRedirect(route('products.index'))
+            ->assertSessionHasErrors('value');
+
+        $this->assertSame('10.00', $cheap->fresh()->price);
+        $this->assertSame('99999990.00', $dear->fresh()->price);
+    }
+
+    public function test_bulk_results_are_reported_in_the_users_language(): void
+    {
+        $product = $this->createProduct(['name' => 'Widget', 'price' => 10.00]);
+
+        $this->withUnencryptedCookie('locale', 'de')
+            ->actingAs($this->admin)
+            ->post(route('products.bulk.update-price'), ['ids' => [$product->id], 'type' => 'fixed', 'value' => 1])
+            ->assertSessionHas('success', '1 Produkt(e): Preis aktualisiert.');
+
+        $this->withUnencryptedCookie('locale', 'de')
+            ->actingAs($this->admin)
+            ->post(route('products.bulk.update-category'), ['ids' => [$product->id], 'category_id' => $this->otherCategory->id])
+            ->assertSessionHas('success', '1 Produkt(e): Kategorie aktualisiert.');
+
+        $this->withUnencryptedCookie('locale', 'de')
+            ->actingAs($this->admin)
+            ->post(route('products.bulk.delete'), ['ids' => [$product->id]])
+            ->assertSessionHas('success', '1 Produkt(e) gelöscht.');
     }
 
     // ==================== BULK EXPORT TESTS ====================

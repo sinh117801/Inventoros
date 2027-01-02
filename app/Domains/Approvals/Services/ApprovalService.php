@@ -455,6 +455,9 @@ final class ApprovalService
             if ($type === self::STOCK_TRANSFER && $locked->status === 'cancelled') {
                 throw ApprovalException::invalidState("Transfer {$locked->transfer_number} was cancelled.");
             }
+            if ($type === self::PURCHASE_ORDER && $locked->status === PurchaseOrder::STATUS_CANCELLED) {
+                throw ApprovalException::invalidState(__('Purchase order :po was cancelled.', ['po' => $locked->po_number]));
+            }
 
             $decision = [
                 'approved_by' => $user->id,
@@ -662,10 +665,21 @@ final class ApprovalService
      */
     private function applyHeldAdjustment(StockAdjustmentRequest $request): StockAdjustment
     {
-        $product = Product::withoutGlobalScope(OrganizationScope::class)->findOrFail($request->product_id);
+        // Deleted or archived while the request waited: say so instead of a
+        // bare 404, and leave the request open so it can be rejected.
+        $product = Product::withoutGlobalScope(OrganizationScope::class)->find($request->product_id);
         $variant = $request->product_variant_id
-            ? ProductVariant::withoutGlobalScope(OrganizationScope::class)->findOrFail($request->product_variant_id)
+            ? ProductVariant::withoutGlobalScope(OrganizationScope::class)->find($request->product_variant_id)
             : null;
+        // Through the request's own relation (archived bins are soft-deleted,
+        // so they do not match), kept to the request's organization.
+        $locationGone = $request->location_id !== null && ! $request->location()
+            ->withoutGlobalScope(OrganizationScope::class)
+            ->where('organization_id', $request->organization_id)
+            ->exists();
+        if ($product === null || ($request->product_variant_id && $variant === null) || $locationGone) {
+            throw ApprovalException::invalidState(__('A product or location on it no longer exists.'));
+        }
 
         try {
             return $this->applyAdjustment(
@@ -781,7 +795,9 @@ final class ApprovalService
             self::STOCK_ADJUSTMENT => $this->warehouseAccess->canAccessLocation($user, $subject->location_id),
             self::STOCK_TRANSFER => $this->warehouseAccess->canAccessLocation($user, $subject->from_location_id)
                 || $this->warehouseAccess->canAccessLocation($user, $subject->to_location_id),
-            self::SALES_ORDER => $this->warehouseAccess->canAccessWarehouse($user, $subject->warehouse_id),
+            // As on the order page (OrderService::approve()): an order with no
+            // warehouse is open to every approver.
+            self::SALES_ORDER => $this->warehouseAccess->canAccessOrder($user, $subject->warehouse_id),
             default => true,
         };
     }

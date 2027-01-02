@@ -41,7 +41,7 @@ class ProductLocationController extends Controller
         $query = ProductLocation::withCount('products')
             ->forOrganization($organizationId)
             ->tap(fn ($q) => app(WarehouseAccessService::class)->scopeLocations($q, $request->user()))
-            ->when($request->input('search'), function ($query, $search) {
+            ->when($this->filter($request, 'search'), function ($query, $search) {
                 $query->where(function ($q) use ($search) {
                     Search::apply($q, ['name', 'code'], $search);
                 });
@@ -53,7 +53,7 @@ class ProductLocationController extends Controller
         // Sorting (allowlist to prevent SQL injection)
         $allowedSortColumns = ['created_at', 'updated_at', 'name'];
         $sortBy = in_array($request->input('sort_by'), $allowedSortColumns) ? $request->input('sort_by') : 'name';
-        $sortDir = ($request->input('sort_dir') === 'desc') ? 'desc' : 'asc';
+        $sortDir = ($this->filter($request, 'sort_dir') === 'desc') ? 'desc' : 'asc';
         $query->orderBy($sortBy, $sortDir);
 
         $perPage = $this->perPage($request);
@@ -79,7 +79,7 @@ class ProductLocationController extends Controller
         $location = ProductLocation::create($validated);
 
         return response()->json([
-            'message' => 'Location created successfully',
+            'message' => __('Location created successfully'),
             'data' => new ProductLocationResource($location),
         ], 201);
     }
@@ -94,7 +94,7 @@ class ProductLocationController extends Controller
     {
         if ($location->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Location not found',
+                'message' => __('Location not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -118,7 +118,7 @@ class ProductLocationController extends Controller
     {
         if ($location->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Location not found',
+                'message' => __('Location not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -135,7 +135,7 @@ class ProductLocationController extends Controller
         $location->update($validated);
 
         return response()->json([
-            'message' => 'Location updated successfully',
+            'message' => __('Location updated successfully'),
             'data' => new ProductLocationResource($location),
         ]);
     }
@@ -152,7 +152,7 @@ class ProductLocationController extends Controller
     {
         if ($location->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Location not found',
+                'message' => __('Location not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -163,13 +163,13 @@ class ProductLocationController extends Controller
             $deletion->delete($location);
         } catch (InvalidStateException $e) {
             return response()->json([
-                'message' => $e->errorCode === 'has_products' ? 'Cannot delete location with associated products' : $e->getMessage(),
+                'message' => $e->errorCode === 'has_products' ? __('Cannot delete location with associated products') : $e->getMessage(),
                 'error' => $e->errorCode,
             ], 422);
         }
 
         return response()->json([
-            'message' => 'Location deleted successfully',
+            'message' => __('Location deleted successfully'),
         ]);
     }
 }

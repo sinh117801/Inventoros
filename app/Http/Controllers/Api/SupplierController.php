@@ -37,7 +37,7 @@ class SupplierController extends Controller
 
         $query = Supplier::withCount('products')
             ->forOrganization($organizationId)
-            ->when($request->input('search'), function ($query, $search) {
+            ->when($this->filter($request, 'search'), function ($query, $search) {
                 $query->search($search);
             })
             ->when($request->input('is_active') !== null, function ($query) use ($request) {
@@ -47,7 +47,7 @@ class SupplierController extends Controller
         // Sorting (allowlist to prevent SQL injection)
         $allowedSortColumns = ListSortColumns::SUPPLIERS;
         $sortBy = in_array($request->input('sort_by'), $allowedSortColumns) ? $request->input('sort_by') : 'created_at';
-        $sortDir = strtolower((string) $request->input('sort_dir')) === 'asc' ? 'asc' : 'desc';
+        $sortDir = strtolower((string) $this->filter($request, 'sort_dir')) === 'asc' ? 'asc' : 'desc';
         $query->orderBy($sortBy, $sortDir);
 
         $perPage = $this->perPage($request);
@@ -71,7 +71,7 @@ class SupplierController extends Controller
         $supplier = Supplier::create($validated);
 
         return response()->json([
-            'message' => 'Supplier created successfully',
+            'message' => __('Supplier created successfully'),
             'data' => new SupplierResource($supplier),
         ], 201);
     }
@@ -86,7 +86,7 @@ class SupplierController extends Controller
     {
         if ($supplier->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Supplier not found',
+                'message' => __('Supplier not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -109,7 +109,7 @@ class SupplierController extends Controller
     {
         if ($supplier->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Supplier not found',
+                'message' => __('Supplier not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -119,7 +119,7 @@ class SupplierController extends Controller
         $supplier->update($validated);
 
         return response()->json([
-            'message' => 'Supplier updated successfully',
+            'message' => __('Supplier updated successfully'),
             'data' => new SupplierResource($supplier),
         ]);
     }
@@ -134,7 +134,7 @@ class SupplierController extends Controller
     {
         if ($supplier->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Supplier not found',
+                'message' => __('Supplier not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -142,7 +142,7 @@ class SupplierController extends Controller
         // Check if supplier has products
         if ($supplier->products()->count() > 0) {
             return response()->json([
-                'message' => 'Cannot delete supplier with associated products',
+                'message' => __('Cannot delete supplier with associated products'),
                 'error' => 'has_products',
             ], 422);
         }
@@ -152,7 +152,7 @@ class SupplierController extends Controller
         // not withTrashed).
         if ($supplier->hasOpenPurchaseOrders()) {
             return response()->json([
-                'message' => 'Cannot delete a supplier with open purchase orders',
+                'message' => __('Cannot delete a supplier with open purchase orders'),
                 'error' => 'has_open_purchase_orders',
             ], 422);
         }
@@ -160,7 +160,7 @@ class SupplierController extends Controller
         $supplier->delete();
 
         return response()->json([
-            'message' => 'Supplier deleted successfully',
+            'message' => __('Supplier deleted successfully'),
         ]);
     }
 }

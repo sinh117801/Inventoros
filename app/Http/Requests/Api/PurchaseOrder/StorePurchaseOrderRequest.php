@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Requests\Api\PurchaseOrder;
 
 use App\Domains\Purchasing\Services\PurchaseOrderExchangeRates;
+use App\Domains\Purchasing\Support\PurchaseOrderCurrencies;
 use App\Http\Requests\Concerns\ValidatesVariantLines;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -17,6 +18,13 @@ final class StorePurchaseOrderRequest extends FormRequest
 {
     use ValidatesVariantLines;
 
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('currency'))) {
+            $this->merge(['currency' => PurchaseOrderCurrencies::normalise($this->input('currency'))]);
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -28,14 +36,15 @@ final class StorePurchaseOrderRequest extends FormRequest
             'supplier_id' => ['required', Rule::exists('suppliers', 'id')->where('organization_id', $organizationId)],
             'order_date' => ['required', 'date'],
             'expected_date' => ['nullable', 'date', 'after_or_equal:order_date'],
-            'currency' => ['required', 'string', 'max:3'],
+            // A configured currency, the organization's or the supplier's, in capitals.
+            'currency' => ['required', 'string', PurchaseOrderCurrencies::rule((int) $organizationId, $this->input('supplier_id'))],
             'shipping' => ['nullable', 'numeric', 'decimal:0,2', 'min:0'],
             'tax' => ['nullable', 'numeric', 'decimal:0,2', 'min:0'],
             'notes' => ['nullable', 'string'],
             'items' => ['required', 'array', 'min:1', 'max:500'],
-            'items.*.product_id' => ['required', Rule::exists('products', 'id')->where('organization_id', $organizationId)],
+            'items.*.product_id' => ['required', Rule::exists('products', 'id')->where('organization_id', $organizationId)->whereNull('deleted_at')],
             'items.*.product_variant_id' => ['nullable', 'integer', Rule::exists('product_variants', 'id')->where('organization_id', $organizationId)->whereNull('deleted_at')],
-            'items.*.quantity' => ['required', 'integer', 'min:1'],
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:2147483647'],
             'items.*.unit_cost' => ['required', 'numeric', 'decimal:0,2', 'min:0'],
             'items.*.supplier_sku' => ['nullable', 'string', 'max:255'],
             // A line's tax rate in percent: the server computes its tax and

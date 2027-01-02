@@ -751,7 +751,7 @@ const formatOrderDate = (date, long = false) =>
                         <h3 class="text-base font-semibold text-text-primary">
                             {{ paymentForm.type === 'refund' ? t('payments.recordRefund') : t('payments.recordPayment') }}
                         </h3>
-                        <button type="button" class="text-text-tertiary transition-colors hover:text-text-primary" @click="closePaymentModal">
+                        <button type="button" class="text-text-tertiary transition-colors hover:text-text-primary" :aria-label="t('common.close')" @click="closePaymentModal">
                             <X :size="18" />
                         </button>
                     </div>
@@ -790,6 +790,7 @@ const formatOrderDate = (date, long = false) =>
                         <div>
                             <label for="payment_notes" :class="fieldLabel">{{ t('payments.notes') }}</label>
                             <textarea id="payment_notes" v-model="paymentForm.notes" rows="2" maxlength="2000" class="w-full rounded-md border border-border-subtle bg-surface-canvas px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary ds-focus-ring"></textarea>
+                            <p v-if="paymentForm.errors.notes" :class="fieldError">{{ paymentForm.errors.notes }}</p>
                         </div>
 
                         <label v-if="paymentForm.type === 'payment'" class="flex items-start gap-2 text-sm text-text-secondary">
@@ -814,15 +815,12 @@ const formatOrderDate = (date, long = false) =>
                 <form class="relative mx-4 w-full max-w-md rounded-xl border border-border-subtle bg-surface-raised p-6 shadow-lg" @click.stop @submit.prevent="submitVoid">
                     <div class="mb-4 flex items-center justify-between">
                         <h3 class="text-base font-semibold text-text-primary">{{ t('payments.voidTitle') }}</h3>
-                        <button type="button" class="text-text-tertiary transition-colors hover:text-text-primary" @click="voidingPayment = null">
+                        <button type="button" class="text-text-tertiary transition-colors hover:text-text-primary" :aria-label="t('common.close')" @click="voidingPayment = null">
                             <X :size="18" />
                         </button>
                     </div>
                     <p class="mb-4 text-sm text-text-secondary">
-                        {{ t('payments.voidConfirm', {
-                            type: voidingPayment.type === 'refund' ? t('payments.typeRefund').toLowerCase() : t('payments.typePayment').toLowerCase(),
-                            amount: money(voidingPayment.amount),
-                        }) }}
+                        {{ t(voidingPayment.type === 'refund' ? 'payments.voidConfirmRefund' : 'payments.voidConfirmPayment', { amount: money(voidingPayment.amount) }) }}
                     </p>
                     <label for="void_reason" :class="fieldLabel">{{ t('payments.voidReason') }}</label>
                     <input id="void_reason" v-model="voidForm.reason" type="text" maxlength="255" :class="fieldInput" />

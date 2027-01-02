@@ -31,9 +31,12 @@ class StockAuditController extends Controller
 {
     use HandlesApiResponses;
 
+    /** The audit's own relations, with only the columns StockAuditResource shows. */
+    private const AUDIT_RELATIONS = ['warehouseLocation:id,name,code', 'warehouse', 'creator:id,name'];
+
     public function reviewCount(ReviewStockAuditCountRequest $request, StockAudit $stockAudit, StockAuditItem $item, StockAuditReviewService $reviews): JsonResponse
     {
-        $this->ensureOwned($request, $stockAudit, 'Stock audit');
+        $this->ensureOwnedOr404($request, $stockAudit, __('Stock audit not found'));
         $data = $request->validated();
         try {
             $reviews->decide($stockAudit, $item, $request->user(), $data['decision'], $data['expected_revision'], $data['notes'] ?? null);
@@ -42,7 +45,7 @@ class StockAuditController extends Controller
                 in_array($error->errorCode, ['stale_count', 'review_already_decided'], true) ? 409 : 422);
         }
 
-        return response()->json(['data' => new StockAuditItemResource($item->fresh(['product', 'countedByUser']))]);
+        return response()->json(['data' => new StockAuditItemResource($item->fresh(self::itemRelations()))]);
     }
 
     /**
@@ -57,12 +60,12 @@ class StockAuditController extends Controller
     {
         $organizationId = $request->user()->organization_id;
 
-        $query = StockAudit::with(['warehouseLocation', 'warehouse', 'creator'])
+        $query = StockAudit::with(self::AUDIT_RELATIONS)
             ->withCount('items')
             ->forOrganization($organizationId)
             ->tap(fn ($q) => app(WarehouseAccessService::class)->scopeStockAudits($q, $request->user()))
-            ->when($request->input('status'), function ($query, $status) {
-                $query->byStatus($status);
+            ->when($this->filterValues($request, 'status'), function ($query, $statuses) {
+                $query->whereIn('stock_audits.status', $statuses);
             })
             ->when($request->input('audit_type'), function ($query, $type) {
                 $query->byType($type);
@@ -71,7 +74,7 @@ class StockAuditController extends Controller
         // Sorting (allowlist to prevent SQL injection)
         $allowedSortColumns = ['created_at', 'updated_at', 'audit_number', 'status', 'started_at', 'completed_at'];
         $sortBy = in_array($request->input('sort_by'), $allowedSortColumns) ? $request->input('sort_by') : 'created_at';
-        $sortDir = ($request->input('sort_dir') === 'asc') ? 'asc' : 'desc';
+        $sortDir = ($this->filter($request, 'sort_dir') === 'asc') ? 'asc' : 'desc';
         $query->orderBy($sortBy, $sortDir);
 
         $perPage = $this->perPage($request);
@@ -90,7 +93,7 @@ class StockAuditController extends Controller
     {
         if ($stockAudit->organization_id !== $request->user()->organization_id) {
             return response()->json([
-                'message' => 'Stock audit not found',
+                'message' => __('Stock audit not found'),
                 'error' => 'not_found',
             ], 404);
         }
@@ -98,16 +101,9 @@ class StockAuditController extends Controller
         app(WarehouseAccessService::class)->authorizeStockAudit($request->user(), $stockAudit);
 
         $request->validate(['include_items' => ['sometimes', 'in:0,1,true,false']]);
-        $stockAudit->load(['warehouseLocation', 'warehouse', 'creator']);
+        $stockAudit->load(self::AUDIT_RELATIONS);
         if ($request->boolean('include_items', true)) {
-            $stockAudit->load([
-                'warehouseLocation', 'warehouse',
-                'creator',
-                'items.product', 'items.variant',
-                'items.variant',
-                'items.location',
-                'items.countedByUser',
-            ]);
+            $stockAudit->load(self::itemRelations('items.'));
         }
 
         return response()->json([
@@ -127,7 +123,7 @@ class StockAuditController extends Controller
         $audit = $audits->create($request->user()->organization_id, $request->user(), $request->validated());
 
         return response()->json([
-            'message' => 'Stock audit created successfully',
+            'message' => __('Stock audit created successfully'),
             'data' => new StockAuditResource($this->loaded($audit, $request->boolean('include_items', true))),
         ], 201);
     }
@@ -137,7 +133,7 @@ class StockAuditController extends Controller
      */
     public function start(Request $request, StockAudit $stockAudit, StockAuditService $audits): JsonResponse
     {
-        $this->ensureOwned($request, $stockAudit, 'Stock audit');
+        $this->ensureOwnedOr404($request, $stockAudit, __('Stock audit not found'));
 
         try {
             $audits->start($stockAudit, $request->user());
@@ -146,7 +142,7 @@ class StockAuditController extends Controller
         }
 
         return response()->json([
-            'message' => 'Stock audit started',
+            'message' => __('Stock audit started'),
             'data' => new StockAuditResource($this->loaded($stockAudit->fresh(), $request->boolean('include_items', true))),
         ]);
     }
@@ -156,7 +152,7 @@ class StockAuditController extends Controller
      */
     public function recordCount(RecordStockAuditCountRequest $request, StockAudit $stockAudit, StockAuditItem $item, StockAuditService $audits): JsonResponse
     {
-        $this->ensureOwned($request, $stockAudit, 'Stock audit');
+        $this->ensureOwnedOr404($request, $stockAudit, __('Stock audit not found'));
 
         $validated = $request->validated();
 
@@ -171,8 +167,8 @@ class StockAuditController extends Controller
         }
 
         return response()->json([
-            'message' => 'Count recorded',
-            'data' => new StockAuditItemResource($item->fresh(['product', 'countedByUser'])),
+            'message' => __('Count recorded'),
+            'data' => new StockAuditItemResource($item->fresh(self::itemRelations())),
         ]);
     }
 
@@ -182,7 +178,7 @@ class StockAuditController extends Controller
      */
     public function complete(Request $request, StockAudit $stockAudit, StockAuditService $audits): JsonResponse
     {
-        $this->ensureOwned($request, $stockAudit, 'Stock audit');
+        $this->ensureOwnedOr404($request, $stockAudit, __('Stock audit not found'));
         $request->validate(['allow_uncounted' => ['sometimes', 'boolean']]);
 
         try {
@@ -194,7 +190,7 @@ class StockAuditController extends Controller
         }
 
         return response()->json([
-            'message' => 'Stock audit completed',
+            'message' => __('Stock audit completed'),
             'adjustments_created' => $adjustmentsCreated,
             'data' => new StockAuditResource($this->loaded($stockAudit->fresh(), $request->boolean('include_items', true))),
         ]);
@@ -202,8 +198,31 @@ class StockAuditController extends Controller
 
     private function loaded(StockAudit $audit, bool $includeItems = true): StockAudit
     {
-        $audit->load(['warehouseLocation', 'warehouse', 'creator']);
+        $audit->load(self::AUDIT_RELATIONS);
 
-        return $includeItems ? $audit->load(['items.product', 'items.variant', 'items.location', 'items.countedByUser']) : $audit;
+        return $includeItems ? $audit->load(self::itemRelations('items.')) : $audit;
+    }
+
+    /**
+     * What a line carries. Archived products, variants and locations are
+     * still named, as on the web page (StockAuditReadService::relations()):
+     * an audit is a record of what was counted. The whole product and
+     * variant are loaded because the REST line embeds their resources; the
+     * location and counter keep the read service's narrow columns, so no
+     * password hash or two-factor secret is read for a line.
+     *
+     * @return array<string, \Closure|string>
+     */
+    private static function itemRelations(string $prefix = ''): array
+    {
+        $relations = StockAuditReadService::relations();
+        $withTrashed = fn ($query) => $query->withTrashed();
+        $relations['product'] = $withTrashed;
+        $relations['variant'] = $withTrashed;
+
+        return array_combine(
+            array_map(fn (string $name) => $prefix.$name, array_keys($relations)),
+            array_values($relations),
+        );
     }
 }

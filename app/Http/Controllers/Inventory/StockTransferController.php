@@ -40,6 +40,12 @@ class StockTransferController extends Controller
      */
     public function index(Request $request): Response
     {
+        // Each filter is a single value: a list is a field error.
+        $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+            'status' => ['nullable', 'string', 'max:50'],
+        ]);
+
         $organizationId = $request->user()->organization_id;
         $activeWarehouseId = session('active_warehouse_id');
 
@@ -188,7 +194,7 @@ class StockTransferController extends Controller
 
         $this->warehouseAccess->authorizeAnyLocation($request->user(), [$stockTransfer->from_location_id, $stockTransfer->to_location_id]);
 
-        $stockTransfer->load(['fromLocation', 'toLocation', 'transferredBy:id,name', 'completer:id,name', 'items.product', 'items.variant', 'approver:id,name', 'reversalTransfer:id,transfer_number']);
+        $stockTransfer->load(['fromLocation', 'toLocation', 'transferredBy:id,name', 'completer:id,name', 'items.product', 'items.variant', 'approver:id,name', 'reversalTransfer:id,transfer_number', 'reversedTransfer:id,transfer_number,reversal_transfer_id']);
         // Without view_products, each line's product and variant are named only.
         ProductVisibility::narrowModels($request->user(), $stockTransfer->items->pluck('product'));
         ProductVisibility::narrowModels($request->user(), $stockTransfer->items->pluck('variant'));

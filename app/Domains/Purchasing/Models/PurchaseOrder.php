@@ -598,7 +598,10 @@ class PurchaseOrder extends Model
      */
     public static function generatePONumber(int $organizationId): string
     {
-        return SequenceNumber::next(static::class, 'po_number', 'PO-'.now()->format('Ymd').'-', $organizationId);
+        // The organization's day, the one its order_date defaults to.
+        $day = OrganizationCalendar::today(Organization::query()->withoutGlobalScopes()->find($organizationId));
+
+        return SequenceNumber::next(static::class, 'po_number', 'PO-'.$day->format('Ymd').'-', $organizationId);
     }
 
     /**
@@ -800,7 +803,7 @@ class PurchaseOrder extends Model
             if (! $locked->canBeCancelled()) {
                 $this->setRawAttributes($locked->getAttributes(), true);
 
-                throw new InvalidStateException('This purchase order cannot be cancelled', 'cannot_cancel');
+                throw new InvalidStateException(__('This purchase order cannot be cancelled.'), 'cannot_cancel');
             }
 
             $locked->status = self::STATUS_CANCELLED;

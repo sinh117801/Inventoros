@@ -8,12 +8,14 @@ use App\Models\Inventory\ProductCategory;
 use App\Models\Inventory\ProductComponent;
 use App\Models\Inventory\ProductLocation;
 use App\Models\Inventory\ProductLocationStock;
+use App\Models\Inventory\ProductVariant;
 use App\Models\Inventory\WorkOrder;
 use App\Models\Inventory\WorkOrderItem;
 use App\Models\Role;
 use App\Models\System\SystemSetting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class WorkOrderControllerTest extends TestCase
@@ -189,6 +191,50 @@ class WorkOrderControllerTest extends TestCase
         );
     }
 
+    public function test_the_create_form_does_not_query_per_assembly(): void
+    {
+        $this->assertSame($this->createFormQueries(1), $this->createFormQueries(6));
+    }
+
+    /**
+     * Queries the create form runs with $count assemblies, each using a
+     * variant component and a kit.
+     */
+    private function createFormQueries(int $count): int
+    {
+        Product::query()->forceDelete();
+        $variantPart = $this->createProduct(['name' => 'Shell', 'has_variants' => true]);
+        foreach (['Red', 'Blue'] as $title) {
+            ProductVariant::create([
+                'organization_id' => $this->organization->id, 'product_id' => $variantPart->id, 'sku' => $variantPart->sku.'-'.$title,
+                'title' => $title, 'option_values' => ['Colour' => $title], 'stock' => 5, 'min_stock' => 0, 'is_active' => true,
+            ]);
+        }
+        $kit = $this->createProduct(['name' => 'Screw kit', 'type' => 'kit']);
+        ProductComponent::create(['parent_product_id' => $kit->id, 'component_product_id' => $this->createProduct(['name' => 'Screw'])->id, 'quantity' => 4]);
+
+        for ($i = 0; $i < $count; $i++) {
+            $assembly = $this->createProduct(['name' => "Assembly {$i}", 'type' => 'assembly']);
+            ProductComponent::create(['parent_product_id' => $assembly->id, 'component_product_id' => $variantPart->id, 'quantity' => 1, 'sort_order' => 0]);
+            ProductComponent::create(['parent_product_id' => $assembly->id, 'component_product_id' => $kit->id, 'quantity' => 2, 'sort_order' => 1]);
+        }
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->actingAs($this->admin)->get(route('work-orders.create'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->has('assemblyProducts', $count)
+                ->where('assemblyProducts.0.components.0.variants.1.title', 'Blue')
+                ->where('assemblyProducts.0.components.1.kit.name', 'Screw kit')
+                ->where('assemblyProducts.0.components.1.quantity', 8)
+            );
+        $queries = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        return $queries;
+    }
+
     // ==================== STORE TESTS ====================
 
     public function test_admin_can_create_work_order_for_assembly_product(): void
@@ -341,6 +387,20 @@ class WorkOrderControllerTest extends TestCase
 
         $workOrder->refresh();
         $this->assertEquals('draft', $workOrder->status);
+    }
+
+    public function test_refusals_are_in_the_users_language(): void
+    {
+        $this->admin->update(['notification_preferences' => ['preferences' => ['language' => 'de']]]);
+        $short = $this->makeWorkOrder('draft');
+        $short->items()->update(['quantity_required' => 500]);
+        $completed = $this->makeWorkOrder('completed');
+        $component = $short->items()->first()->product;
+
+        $this->actingAs($this->admin)->post(route('work-orders.start', $completed))
+            ->assertSessionHas('error', 'Nur Arbeitsaufträge im Status Entwurf oder ausstehend können gestartet werden.');
+        $this->actingAs($this->admin)->post(route('work-orders.start', $short))
+            ->assertSessionHas('error', "Nicht genügend Bestand für die Komponente '{$component->name}'. Verfügbar: 100, benötigt: 500.");
     }
 
     // ==================== COMPLETE TESTS ====================
@@ -619,6 +679,18 @@ class WorkOrderControllerTest extends TestCase
         $response->assertSessionHas('success');
         $this->assertDatabaseMissing('work_orders', ['id' => $workOrder->id]);
         $this->assertDatabaseMissing('work_order_items', ['work_order_id' => $workOrder->id]);
+    }
+
+    public function test_completion_and_deletion_messages_are_in_the_users_language(): void
+    {
+        $this->admin->update(['notification_preferences' => ['preferences' => ['language' => 'de']]]);
+        $inProgress = $this->makeWorkOrder('in_progress');
+        $draft = $this->makeWorkOrder('draft');
+
+        $this->actingAs($this->admin)->post(route('work-orders.complete', $inProgress))
+            ->assertSessionHas('success', 'Arbeitsauftrag abgeschlossen. 2 Einheiten produziert.');
+        $this->actingAs($this->admin)->delete(route('work-orders.destroy', $draft))
+            ->assertSessionHas('success', "Arbeitsauftrag {$draft->work_order_number} gelöscht.");
     }
 
     public function test_can_delete_a_cancelled_work_order(): void

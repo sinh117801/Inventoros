@@ -154,6 +154,31 @@ class PurchaseOrderEmailTest extends TestCase
         $this->assertSame('rep@bolt.test', $po->fresh()->sent_to);
     }
 
+    public function test_the_sent_message_is_in_the_users_language(): void
+    {
+        Mail::fake();
+        $this->admin->update(['notification_preferences' => ['preferences' => ['language' => 'de']]]);
+
+        $this->actingAs($this->admin)
+            ->post(route('purchase-orders.send', $this->draftPo()))
+            ->assertSessionHas('success', 'Einkaufsbestellung an orders@bolt.test gesendet.');
+    }
+
+    public function test_refusals_are_in_the_users_language(): void
+    {
+        Mail::fake();
+        $this->admin->update(['notification_preferences' => ['preferences' => ['language' => 'de']]]);
+        $sent = $this->draftPo(['status' => PurchaseOrder::STATUS_SENT]);
+        $quiet = $this->draftPo([], Supplier::create(['organization_id' => $this->org->id, 'name' => 'Quiet Supply', 'is_active' => true]));
+
+        $this->actingAs($this->admin)->post(route('purchase-orders.mark-sent', $sent))
+            ->assertSessionHas('error', "Die Einkaufsbestellung {$sent->po_number} hat den Status „Gesendet“. Nur ein Entwurf kann als gesendet markiert werden.");
+        $this->actingAs($this->admin)->post(route('purchase-orders.send', $quiet))
+            ->assertSessionHas('error', 'Quiet Supply hat keine E-Mail-Adresse. Fügen Sie dem Lieferanten eine hinzu oder geben Sie einen Empfänger ein, bevor Sie diese Einkaufsbestellung senden.');
+        $this->actingAs($this->admin)->post(route('purchase-orders.send', $quiet), ['cc' => 'not-an-address'])
+            ->assertSessionHasErrors(['cc' => 'not-an-address ist keine gültige E-Mail-Adresse.']);
+    }
+
     public function test_web_send_rejects_an_invalid_cc(): void
     {
         Mail::fake();

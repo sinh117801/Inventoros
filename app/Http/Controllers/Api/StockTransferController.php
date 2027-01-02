@@ -52,8 +52,8 @@ class StockTransferController extends Controller
                         ->orWhereHas('toLocation', fn ($l) => $l->where('warehouse_id', $warehouseId));
                 });
             })
-            ->when($request->input('search'), fn ($query, $search) => Search::apply($query, ['transfer_number'], $search))
-            ->when($request->input('status'), fn ($query, $status) => $query->byStatus($status))
+            ->when($this->filter($request, 'search'), fn ($query, $search) => Search::apply($query, ['transfer_number'], $search))
+            ->when($this->filterValues($request, 'status'), fn ($query, $statuses) => $query->whereIn('stock_transfers.status', $statuses))
             ->latest()
             ->latest('id')
             ->paginate($this->perPage($request));
@@ -69,7 +69,7 @@ class StockTransferController extends Controller
         $transfer = $this->transfers->create($request->user()->organization_id, $request->user(), $request->validated());
 
         return response()->json([
-            'message' => 'Stock transfer created successfully',
+            'message' => __('Stock transfer created successfully'),
             'data' => new StockTransferResource($this->loaded($transfer)),
         ], 201);
     }
@@ -79,7 +79,7 @@ class StockTransferController extends Controller
      */
     public function show(Request $request, StockTransfer $stockTransfer): JsonResponse
     {
-        $this->ensureOwned($request, $stockTransfer, 'Stock transfer');
+        $this->ensureOwnedOr404($request, $stockTransfer, __('Stock transfer not found'));
         $this->transfers->authorizeTransfer($request->user(), $stockTransfer);
 
         return response()->json(['data' => new StockTransferResource($this->loaded($stockTransfer))]);
@@ -87,7 +87,7 @@ class StockTransferController extends Controller
 
     public function prepare(Request $request, StockTransfer $stockTransfer): JsonResponse
     {
-        return $this->transition($request, $stockTransfer, fn () => $this->transfers->prepare($stockTransfer, $request->user()), 'Stock reserved for transfer');
+        return $this->transition($request, $stockTransfer, fn () => $this->transfers->prepare($stockTransfer, $request->user()), __('Stock reserved for transfer'));
     }
 
     /**
@@ -95,7 +95,7 @@ class StockTransferController extends Controller
      */
     public function ship(ShipStockTransferRequest $request, StockTransfer $stockTransfer): JsonResponse
     {
-        return $this->transition($request, $stockTransfer, fn () => $this->transfers->ship($stockTransfer, $request->user(), $request->validated()), 'Stock transfer marked as in transit');
+        return $this->transition($request, $stockTransfer, fn () => $this->transfers->ship($stockTransfer, $request->user(), $request->validated()), __('Stock transfer marked as in transit'));
     }
 
     /**
@@ -105,7 +105,7 @@ class StockTransferController extends Controller
      */
     public function complete(Request $request, StockTransfer $stockTransfer): JsonResponse
     {
-        return $this->transition($request, $stockTransfer, fn () => $this->transfers->complete($stockTransfer, $request->user()), 'Stock transfer completed', 'insufficient_stock');
+        return $this->transition($request, $stockTransfer, fn () => $this->transfers->complete($stockTransfer, $request->user()), __('Stock transfer completed'), 'insufficient_stock');
     }
 
     /**
@@ -113,7 +113,7 @@ class StockTransferController extends Controller
      */
     public function cancel(Request $request, StockTransfer $stockTransfer): JsonResponse
     {
-        return $this->transition($request, $stockTransfer, fn () => $this->transfers->cancel($stockTransfer, $request->user()), 'Stock transfer cancelled');
+        return $this->transition($request, $stockTransfer, fn () => $this->transfers->cancel($stockTransfer, $request->user()), __('Stock transfer cancelled'));
     }
 
     /**
@@ -121,7 +121,7 @@ class StockTransferController extends Controller
      */
     private function transition(Request $request, StockTransfer $stockTransfer, callable $action, string $message, string $fallbackCode = 'invalid_state'): JsonResponse
     {
-        $this->ensureOwned($request, $stockTransfer, 'Stock transfer');
+        $this->ensureOwnedOr404($request, $stockTransfer, __('Stock transfer not found'));
 
         try {
             $updated = $action();

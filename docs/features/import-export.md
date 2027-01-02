@@ -12,7 +12,16 @@ Importing needs
 
 Files can be CSV, XLSX or XLS, up to 10 MB. Product and order files over
 `IMPORT_SYNC_MAX_KB` (512 KB by default) are processed on the queue, and you
-get a notification when they finish. Exports over `exports.sync_row_limit`
+get a notification when they finish. Product and order CSV and XLSX files are
+read a row at a time, so a large file does not need more memory than a small
+one; XLS files are read whole. Time still limits a queued import: each attempt
+stops after 10 minutes. A product import saves roughly 50 to 100 rows a
+second, fewer on shared hosting, so keep a file to about 20,000 rows, or split
+it, if you want it done in one attempt. A stopped import keeps what it
+saved. A product import carries on where it stopped when the queue tries it
+again, and uploading the same file again finishes any import: products already
+imported are updated and orders already imported are skipped. See the
+installation guide for the server side. Exports over `exports.sync_row_limit`
 rows are prepared in the background and listed under "Your exports".
 
 Every export neutralises cells that a spreadsheet would run as a formula (a

@@ -16,6 +16,7 @@ use GraphQL\Error\Error;
 use GraphQL\Type\Definition\ResolveInfo;
 use GraphQL\Type\Definition\Type;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Validation\Rule;
 use Rebing\GraphQL\Support\Facades\GraphQL;
 use Rebing\GraphQL\Support\Mutation;
 
@@ -70,17 +71,17 @@ class UpdateProductMutation extends Mutation
             'price' => [
                 'type' => Type::float(),
                 'description' => 'Product base price',
-                'rules' => ['nullable', 'numeric', 'min:0'],
+                'rules' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             ],
             'selling_price' => [
                 'type' => Type::float(),
                 'description' => 'Selling price',
-                'rules' => ['nullable', 'numeric', 'min:0'],
+                'rules' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             ],
             'purchase_price' => [
                 'type' => Type::float(),
                 'description' => 'Purchase/cost price',
-                'rules' => ['nullable', 'numeric', 'min:0'],
+                'rules' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             ],
             'tax_rate' => [
                 'type' => Type::float(),
@@ -158,7 +159,15 @@ class UpdateProductMutation extends Mutation
      */
     protected function rules(array $args = []): array
     {
-        return ['stock' => ['prohibited']] + $this->productSupplierRules((int) auth()->user()?->organization_id);
+        $organizationId = (int) auth()->user()?->organization_id;
+
+        return [
+            'stock' => ['prohibited'],
+            // Unique in the organization, as on the web and REST surfaces.
+            'sku' => ['sometimes', 'string', 'max:255', Rule::unique('products', 'sku')
+                ->where('organization_id', $organizationId)
+                ->ignore(is_numeric($args['id'] ?? null) ? (int) $args['id'] : null)],
+        ] + $this->productSupplierRules($organizationId);
     }
 
     /**
